@@ -35,6 +35,7 @@ import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -504,6 +505,18 @@ public class ActionsExecutor {
     }
 
     static boolean injectMotionEvent(MotionEvent event, long eventTime) {
+        return injectMotionEvent(event, eventTime, true);
+    }
+
+    static boolean injectMotionEvent(MotionEvent event, long eventTime, boolean sync) {
+        try {
+            return injectAndLog(event, eventTime, sync);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    private static boolean injectAndLog(MotionEvent event, long eventTime, boolean sync) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             final int displayId = Settings.get(CurrentDisplayId.class).getValue();
             try {
@@ -514,9 +527,9 @@ public class ActionsExecutor {
             }
         }
 
-        final boolean result = CustomUiDevice.getInstance().injectInputEvent(event);
+        CustomUiDevice device = CustomUiDevice.getInstance();
+        final boolean result = sync ? device.injectInputEvent(event) : device.injectInputEventAsync(event);
         logEvent(event, eventTime, result);
-        event.recycle();
         return result;
     }
 
@@ -612,12 +625,27 @@ public class ActionsExecutor {
 
     public boolean execute() {
         if (actionTokens.isEmpty()) {
+            touches.finish(actionTokens);
             return true;
         }
 
         verifyViewportWheelTargets();
+        touches.checkWindow();
+        boolean success = false;
+        try {
+            success = dispatch();
+            if (success) {
+                touches.finish(actionTokens);
+            }
+            return success;
+        } finally {
+            if (!success) {
+                touches.cancelQuietly();
+            }
+        }
+    }
 
-        boolean result = true;
+    private boolean dispatch() {
         final Set<Integer> depressedMetaKeys = new HashSet<>();
         final long startTimestampMs = SystemClock.uptimeMillis();
         final long startTimestampNs = System.nanoTime();
@@ -633,32 +661,41 @@ public class ActionsExecutor {
                 continue;
             }
 
-            final List<MotionInputEventParams> motionEvents = new ArrayList<>();
-            final List<KeyInputEventParams> keyEvents = new ArrayList<>();
-            final List<WheelInputEventParams> wheelEvents = new ArrayList<>();
-            for (final InputEventParams eventParam : events) {
-                if (eventParam instanceof KeyInputEventParams) {
-                    keyEvents.add((KeyInputEventParams) eventParam);
-                } else if (eventParam instanceof MotionInputEventParams) {
-                    motionEvents.add((MotionInputEventParams) eventParam);
-                } else if (eventParam instanceof WheelInputEventParams) {
-                    wheelEvents.add((WheelInputEventParams) eventParam);
+            // Different W3C ticks can share a timestamp. Keep source order within a tick.
+            events.sort(Comparator.comparingInt(event -> event.tick));
+            for (int first = 0, end; first < events.size(); first = end) {
+                end = first + 1;
+                while (end < events.size() && events.get(end).tick == events.get(first).tick) {
+                    end++;
                 }
-            }
-            if (!keyEvents.isEmpty()) {
-                result &= executeKeyEvents(keyEvents, startTimestampMs, depressedMetaKeys);
-            }
-            if (!motionEvents.isEmpty()) {
-                if (!executeMotionEvents(motionEvents, startTimestampMs, depressedMetaKeys)) {
+                if (!dispatchTick(events.subList(first, end), startTimestampMs, depressedMetaKeys)) {
                     return false;
                 }
-            }
-            if (!wheelEvents.isEmpty()) {
-                result &= executeWheelEvents(wheelEvents, startTimestampMs, depressedMetaKeys);
             }
 
             sleepTillNextEvent(nextEventTimestampNs);
         }
-        return result;
+        return true;
+    }
+
+    private boolean dispatchTick(List<InputEventParams> events, long startTimestampMs,
+                                 Set<Integer> depressedMetaKeys) {
+        final List<MotionInputEventParams> motionEvents = new ArrayList<>();
+        final List<KeyInputEventParams> keyEvents = new ArrayList<>();
+        final List<WheelInputEventParams> wheelEvents = new ArrayList<>();
+        for (final InputEventParams eventParam : events) {
+            if (eventParam instanceof PointerPreparation) {
+                ((PointerPreparation) eventParam).resolve();
+            } else if (eventParam instanceof KeyInputEventParams) {
+                keyEvents.add((KeyInputEventParams) eventParam);
+            } else if (eventParam instanceof MotionInputEventParams) {
+                motionEvents.add((MotionInputEventParams) eventParam);
+            } else if (eventParam instanceof WheelInputEventParams) {
+                wheelEvents.add((WheelInputEventParams) eventParam);
+            }
+        }
+        return (keyEvents.isEmpty() || executeKeyEvents(keyEvents, startTimestampMs, depressedMetaKeys))
+                && (motionEvents.isEmpty() || executeMotionEvents(motionEvents, startTimestampMs, depressedMetaKeys))
+                && (wheelEvents.isEmpty() || executeWheelEvents(wheelEvents, startTimestampMs, depressedMetaKeys));
     }
 }

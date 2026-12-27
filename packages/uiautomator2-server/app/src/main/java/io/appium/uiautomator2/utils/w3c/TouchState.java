@@ -19,14 +19,17 @@ package io.appium.uiautomator2.utils.w3c;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import io.appium.uiautomator2.model.api.actions.W3CItemModel;
+import io.appium.uiautomator2.utils.AXWindowHelpers;
 import io.appium.uiautomator2.utils.Logger;
 
 /** The touchscreen stream belongs to a session and can span multiple POST /actions calls. */
@@ -47,42 +50,86 @@ public class TouchState {
     private List<Finger> pressed = new ArrayList<>();
     private long downTime;
 
+    private final Map<String, MotionEvent.PointerCoords> positions = new HashMap<>();
+    private Integer windowId;
+
     public synchronized boolean perform(List<W3CItemModel> actions) {
-        boolean success = false;
+        ActionTokens tokens = new ActionsTokenizer(this).tokenize(new ActionsPreprocessor().preprocess(actions));
+        return new ActionsExecutor(tokens, this).execute();
+    }
+
+    // Android discards the gesture when its receiving window goes away.
+    void checkWindow() {
+        if (pressed.isEmpty() || windowId == null) {
+            return;
+        }
         try {
-            ActionTokens tokens = new ActionsTokenizer(this).tokenize(new ActionsPreprocessor().preprocess(actions));
-            success = new ActionsExecutor(tokens, this).execute();
-            return success;
-        } finally {
-            if (!success) {
-                releaseQuietly();
+            List<AccessibilityWindowInfo> windows = AXWindowHelpers.getWindows();
+            if (!windows.isEmpty() && windows.stream().noneMatch(window -> window.getId() == windowId)) {
+                cancelQuietly();
+            }
+        } catch (RuntimeException e) {
+            Logger.debug("Could not check touch window: " + e.getMessage());
+        }
+    }
+
+    void finish(ActionTokens tokens) {
+        positions.putAll(tokens.positions);
+        if (!pressed.isEmpty() && windowId == null) {
+            try {
+                windowId = AXWindowHelpers.getWindows().stream().filter(AccessibilityWindowInfo::isActive)
+                        .map(AccessibilityWindowInfo::getId).findFirst().orElse(null);
+            } catch (RuntimeException e) {
+                Logger.debug("Could not identify touch window: " + e.getMessage());
             }
         }
     }
 
-    public synchronized void releaseQuietly() {
+    public synchronized void cancelQuietly() {
         try {
-            if (!release()) {
-                Logger.warn("Could not release all W3C touches");
+            if (!pressed.isEmpty() && !inject(MotionEvent.ACTION_CANCEL, pressed, 0, false)) {
+                Logger.warn("Could not cancel W3C touches");
             }
         } catch (RuntimeException e) {
-            Logger.warn("Could not release W3C touches: " + e.getMessage());
+            Logger.warn("Could not cancel W3C touches: " + e.getMessage());
+        } finally {
+            pressed.clear();
+            positions.clear();
+            windowId = null;
         }
     }
 
     public synchronized boolean release() {
-        while (!pressed.isEmpty()) {
-            if (!lift(pressed.size() - 1, 0)) {
-                return false;
+        try {
+            while (!pressed.isEmpty()) {
+                if (!lift(pressed.size() - 1, 0)) {
+                    return false;
+                }
             }
+            return true;
+        } finally {
+            cancelQuietly();
         }
-        return true;
     }
 
     @Nullable
     MotionEvent.PointerCoords coordinates(String source) {
         int index = indexOf(source);
-        return index < 0 ? null : pressed.get(index).coords;
+        return index < 0 ? positions.get(source) : pressed.get(index).coords;
+    }
+
+    boolean isPressed(String source) {
+        return indexOf(source) >= 0;
+    }
+
+    String legacyReleaseSource(String source, float x, float y) {
+        if (pressed.size() == 1) {
+            Finger finger = pressed.get(0);
+            if (finger.coords.x == x && finger.coords.y == y) {
+                return finger.source;
+            }
+        }
+        return source;
     }
 
     private int indexOf(String source) {
@@ -103,27 +150,6 @@ public class TouchState {
     }
 
     boolean dispatch(List<MotionInputEventParams> events, List<String> sources, int metaState) {
-        if (events.size() == 1) {
-            return dispatchTick(events, sources, metaState);
-        }
-        // Sources are tokenized independently. Different W3C ticks can share a timestamp
-        // when there are no pauses. Stable sorting keeps source order within each tick.
-        events.sort(Comparator.comparingInt(event -> event.tick));
-        int first = 0;
-        while (first < events.size()) {
-            int end = first + 1;
-            while (end < events.size() && events.get(end).tick == events.get(first).tick) {
-                end++;
-            }
-            if (!dispatchTick(events.subList(first, end), sources, metaState)) {
-                return false;
-            }
-            first = end;
-        }
-        return true;
-    }
-
-    private boolean dispatchTick(List<MotionInputEventParams> events, List<String> sources, int metaState) {
         // Flush pending moves before changing the set of contacts.
         List<Finger> moved = null;
         for (MotionInputEventParams event : events) {
@@ -181,6 +207,7 @@ public class TouchState {
         List<Finger> next = new ArrayList<>(pressed);
         next.add(new Finger(source, nextId(), coords));
         if (pressed.isEmpty()) {
+            windowId = null;
             downTime = SystemClock.uptimeMillis();
         }
         int action = pressed.isEmpty() ? MotionEvent.ACTION_DOWN
@@ -198,12 +225,15 @@ public class TouchState {
         if (!inject(action, pressed, metaState)) {
             return false;
         }
-        // A rejected UP must remain available for cleanup or another DELETE /actions.
         pressed.remove(index);
         return true;
     }
 
     private boolean inject(int action, List<Finger> fingers, int metaState) {
+        return inject(action, fingers, metaState, true);
+    }
+
+    private boolean inject(int action, List<Finger> fingers, int metaState, boolean sync) {
         MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[fingers.size()];
         MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[fingers.size()];
         for (int i = 0; i < fingers.size(); i++) {
@@ -213,6 +243,6 @@ public class TouchState {
         long now = SystemClock.uptimeMillis();
         return ActionsExecutor.injectMotionEvent(MotionEvent.obtain(downTime, now, action,
                 fingers.size(), props, coords, metaState, 0, 1, 1, 0, 0,
-                InputDevice.SOURCE_TOUCHSCREEN, 0), now);
+                InputDevice.SOURCE_TOUCHSCREEN, 0), now, sync);
     }
 }

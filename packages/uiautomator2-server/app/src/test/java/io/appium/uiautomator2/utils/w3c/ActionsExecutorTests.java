@@ -17,6 +17,8 @@
 package io.appium.uiautomator2.utils.w3c;
 
 import android.graphics.Point;
+import android.graphics.Rect;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.MotionEvent;
 
 import com.google.gson.Gson;
@@ -34,8 +36,15 @@ import java.util.List;
 
 import io.appium.uiautomator2.StaticMocks;
 import io.appium.uiautomator2.common.exceptions.MoveTargetOutOfBoundsException;
+import io.appium.uiautomator2.model.AndroidElement;
+import io.appium.uiautomator2.model.AppiumUIA2Driver;
+import io.appium.uiautomator2.model.ElementsCache;
+import io.appium.uiautomator2.model.Session;
 import io.appium.uiautomator2.model.api.actions.W3CItemModel;
 import io.appium.uiautomator2.model.internal.CustomUiDevice;
+import io.appium.uiautomator2.model.settings.AllowLegacyTouchRelease;
+import io.appium.uiautomator2.model.settings.Settings;
+import io.appium.uiautomator2.utils.AXWindowHelpers;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -43,6 +52,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -61,7 +71,7 @@ public class ActionsExecutorTests {
     public void setUp() {
         final CustomUiDevice device = mock(CustomUiDevice.class);
         when(device.getDisplaySize(anyInt())).thenReturn(new Point(1080, 2400));
-        when(device.injectInputEvent(any(MotionEvent.class))).thenAnswer(call -> {
+        org.mockito.stubbing.Answer<Boolean> inject = call -> {
             MotionEvent event = call.getArgument(0);
             StringBuilder description = new StringBuilder(MotionEvent.actionToString(event.getAction()));
             for (int i = 0; i < event.getPointerCount(); i++) {
@@ -71,7 +81,9 @@ public class ActionsExecutorTests {
             sizes.add(event.getSize());
             events.add(description.toString());
             return event.getActionMasked() != rejectedAction;
-        });
+        };
+        when(device.injectInputEvent(any(MotionEvent.class))).thenAnswer(inject);
+        when(device.injectInputEventAsync(any(MotionEvent.class))).thenAnswer(inject);
         staticMocks.mock(CustomUiDevice.class).when(CustomUiDevice::getInstance).thenReturn(device);
     }
 
@@ -140,7 +152,7 @@ public class ActionsExecutorTests {
         assertFalse(perform(finger("a", "{\"type\":\"pointerMove\",\"duration\":120,"
                 + "\"x\":60,\"y\":20,\"pressure\":0.7}")));
         assertEquals(Arrays.asList(1f, 0.7f, 1f), pressures);
-        assertEquals("ACTION_UP 0@10", events.get(2));
+        assertEquals("ACTION_CANCEL 0@10", events.get(2));
     }
 
     @Test
@@ -191,20 +203,119 @@ public class ActionsExecutorTests {
     }
 
     @Test
-    public void rejectedUpCanBeRetriedAfterCleanupFails() {
+    public void rejectedUpCancelsWithoutRetrying() {
         assertTrue(perform(finger("a", move(10), DOWN)));
         rejectedAction = MotionEvent.ACTION_UP;
         assertFalse(perform(finger("a", UP)));
         rejectedAction = -1;
         assertTrue(touches.release());
-        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10", "ACTION_UP 0@10", "ACTION_UP 0@10"), events);
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10", "ACTION_CANCEL 0@10"), events);
     }
 
     @Test
-    public void rejectedSecondFingerOnlyReleasesTheFirst() {
+    public void rejectedSecondFingerCancelsTheFirst() {
         rejectedAction = MotionEvent.ACTION_POINTER_DOWN;
         assertFalse(perform(finger("a", move(10), DOWN), finger("b", move(20), DOWN)));
-        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20", "ACTION_UP 0@10"), events);
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20", "ACTION_CANCEL 0@10"), events);
+    }
+
+    @Test
+    public void invalidInputLeavesPressedFingerAlone() {
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        assertThrows(ActionsParseException.class, () -> perform(finger("a", PAUSE.replace("20", "-1"))));
+        assertThrows(ActionsParseException.class, () -> perform(finger("a", UP.replace("0", "-1"))));
+        assertTrue(perform(finger("a", move(12), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@12", "ACTION_UP 0@12"), events);
+    }
+
+    @Test
+    public void failedReleaseClearsContactsEvenWhenCancelFails() {
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        rejectedAction = MotionEvent.ACTION_UP;
+        CustomUiDevice device = CustomUiDevice.getInstance();
+        doThrow(new IllegalStateException()).when(device)
+                .injectInputEventAsync(any(MotionEvent.class));
+        assertFalse(touches.release());
+        assertTrue(touches.release());
+        rejectedAction = -1;
+        assertTrue(perform(finger("b", move(30), DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10", "ACTION_DOWN 0@30", "ACTION_UP 0@30"), events);
+    }
+
+    @Test
+    public void unpressedSourceCannotLiftAnotherFingerByDefault() {
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        assertTrue(perform(finger("b", UP)));
+        assertTrue(perform(finger("b", move(10), UP)));
+        assertTrue(perform(finger("a", move(14), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@14", "ACTION_UP 0@14"), events);
+    }
+
+    @Test
+    public void legacyReleaseOnlyMatchesOneFingerAtTheSamePosition() {
+        AllowLegacyTouchRelease setting = Settings.get(AllowLegacyTouchRelease.class);
+        setting.update(true);
+        try {
+            assertTrue(perform(finger("a", move(10), DOWN)));
+            assertTrue(perform(finger("b", move(11), UP)));
+            assertTrue(perform(finger("c", move(20), DOWN)));
+            assertTrue(perform(finger("b", move(10), UP)));
+            assertTrue(perform(finger("c", UP)));
+            assertTrue(perform(finger("b", move(10), UP)));
+            assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20",
+                    "ACTION_POINTER_UP(1) 0@10 1@20", "ACTION_UP 0@10"), events);
+        } finally {
+            setting.reset();
+        }
+    }
+
+    @Test
+    public void moveOnlySetsPositionForLaterTapsUntilRelease() {
+        assertTrue(perform(finger("a", move(10))));
+        assertTrue(events.isEmpty());
+        assertTrue(perform(finger("a", DOWN, UP, DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10", "ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+        assertTrue(touches.release());
+        assertThrows(ActionsParseException.class, () -> perform(finger("a", DOWN)));
+    }
+
+    @Test
+    public void newWindowReceivesFirstTapAfterOldWindowDisappears() {
+        AccessibilityWindowInfo oldWindow = mock(AccessibilityWindowInfo.class);
+        when(oldWindow.isActive()).thenReturn(true);
+        when(oldWindow.getId()).thenReturn(7);
+        AccessibilityWindowInfo newWindow = mock(AccessibilityWindowInfo.class);
+        when(newWindow.getId()).thenReturn(8);
+        List<AccessibilityWindowInfo> windows = new ArrayList<>();
+        windows.add(oldWindow);
+        staticMocks.mock(AXWindowHelpers.class).when(AXWindowHelpers::getWindows).thenReturn(windows);
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        windows.set(0, newWindow);
+        assertTrue(perform(finger("a", move(30), DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_CANCEL 0@10",
+                "ACTION_DOWN 0@30", "ACTION_UP 0@30"), events);
+    }
+
+    @Test
+    public void resolveElementOnceAfterPreviousTapAndReuseForRelativeMove() {
+        AppiumUIA2Driver driver = mock(AppiumUIA2Driver.class);
+        staticMocks.mock(AppiumUIA2Driver.class).when(AppiumUIA2Driver::getInstance).thenReturn(driver);
+        Session session = mock(Session.class);
+        ElementsCache cache = mock(ElementsCache.class);
+        AndroidElement element = mock(AndroidElement.class);
+        when(driver.getSessionOrThrow()).thenReturn(session);
+        when(session.getElementsCache()).thenReturn(cache);
+        when(cache.get("target")).thenReturn(element);
+        when(element.getBounds()).thenAnswer(call -> {
+            assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+            return new Rect(70, 10, 90, 30);
+        });
+
+        String target = move(5).replace("}", ",\"origin\":\"target\"}");
+        String relative = move(10).replace("}", ",\"origin\":\"pointer\"}");
+        assertTrue(perform(finger("a", move(10), DOWN, UP, target, DOWN, relative, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10",
+                "ACTION_DOWN 0@85", "ACTION_MOVE 0@95", "ACTION_UP 0@95"), events);
     }
 
     private static ActionsExecutor executorOfWheelItems(String items) {
