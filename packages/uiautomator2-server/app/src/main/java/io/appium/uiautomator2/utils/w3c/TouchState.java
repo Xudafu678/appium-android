@@ -32,7 +32,7 @@ import io.appium.uiautomator2.model.api.actions.W3CItemModel;
 import io.appium.uiautomator2.utils.AXWindowHelpers;
 import io.appium.uiautomator2.utils.Logger;
 
-/** The touchscreen stream belongs to a session and can span multiple POST /actions calls. */
+/** Session pointer state shared across POST /actions calls. */
 public class TouchState {
     private static class Finger {
         final String source;
@@ -47,6 +47,7 @@ public class TouchState {
         }
     }
 
+    final MouseState mouse = new MouseState();
     private List<Finger> pressed = new ArrayList<>();
     private long downTime;
 
@@ -58,7 +59,12 @@ public class TouchState {
         return new ActionsExecutor(tokens, this).execute();
     }
 
-    // Android discards the gesture when its receiving window goes away.
+    boolean hasPressedPointers() {
+        return !pressed.isEmpty() || mouse.isPressed();
+    }
+
+    // A dialog may hide the receiving window from accessibility while it still
+    // owns the gesture. Only check for a lost window when starting a new press.
     void checkWindow() {
         if (pressed.isEmpty() || windowId == null) {
             return;
@@ -97,6 +103,11 @@ public class TouchState {
             positions.clear();
             windowId = null;
         }
+        try {
+            mouse.cancel();
+        } catch (RuntimeException e) {
+            Logger.warn("Could not cancel mouse: " + e.getMessage());
+        }
     }
 
     public synchronized boolean release() {
@@ -106,7 +117,7 @@ public class TouchState {
                     return false;
                 }
             }
-            return true;
+            return mouse.release();
         } finally {
             cancelQuietly();
         }

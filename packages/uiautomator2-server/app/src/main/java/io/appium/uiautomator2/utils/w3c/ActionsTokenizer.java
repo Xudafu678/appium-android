@@ -574,17 +574,21 @@ public class ActionsTokenizer {
         tokenizedActions.pointerSources.add(actionId);
 
         final boolean isToolTypeMouse = props.toolType == MotionEvent.TOOL_TYPE_MOUSE;
+        MotionInputEventParams heldMouse = isToolTypeMouse ? touches.mouse.pressedBy(actionId) : null;
         long timeDelta = 0;
         long chainEntryPointDelta = 0;
         long recentUpDelta = -1;
         long recentDownDelta = -1;
-        boolean isPointerDown = false;
+        boolean isPointerDown = heldMouse != null;
         boolean isHovering = false;
-        int recentButton = 0;
+        int recentButton = heldMouse == null ? 0 : heldMouse.button;
         final List<W3CGestureModel> gestures = item.actions;
         final boolean touch = props.toolType == MotionEvent.TOOL_TYPE_FINGER;
         final boolean continuingTouch = touch && touches.isPressed(actionId);
         MotionEvent.PointerCoords position = touch ? touches.coordinates(actionId) : null;
+        if (heldMouse != null) {
+            position = heldMouse.coordinates;
+        }
         boolean deferred = false;
         for (int actionItemIdx = 0; actionItemIdx < gestures.size(); actionItemIdx++) {
             final W3CGestureModel gesture = gestures.get(actionItemIdx);
@@ -612,6 +616,9 @@ public class ActionsTokenizer {
                         );
                     }
 
+                    if (continuingTouch && recentUpDelta < 0) {
+                        tokenizedActions.restartsHeldTouch = true;
+                    }
                     chainEntryPointDelta = timeDelta;
                     recentButton = extractButton(gesture, props.toolType);
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta, MotionEvent.ACTION_DOWN,
@@ -656,6 +663,7 @@ public class ActionsTokenizer {
                     final MotionEvent.PointerCoords previous = position;
                     // Moves after an element origin can depend on coordinates resolved at dispatch.
                     if (!isViewportOrigin(gesture) && !ACTION_ITEM_ORIGIN_POINTER.equals(gesture.origin)) {
+                        tokenizedActions.hasElementMoves = true;
                         deferred = true;
                     }
                     PointerPreparation preparation = new PointerPreparation(actionItemIdx, deferred);
@@ -669,7 +677,7 @@ public class ActionsTokenizer {
                         tokenizedActions.positions.put(actionId, position);
                     }
                     if (duration < EVENT_INJECTION_DELAY_MS) {
-                        if (continuingTouch || (touch && isPointerDown)) {
+                        if (continuingTouch || ((touch || heldMouse != null) && isPointerDown)) {
                             recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
                                     MotionEvent.ACTION_MOVE, endCoordinates,
                                     recentButton, props, actionItemIdx));

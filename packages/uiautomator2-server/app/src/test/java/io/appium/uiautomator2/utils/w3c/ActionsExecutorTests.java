@@ -18,8 +18,10 @@ package io.appium.uiautomator2.utils.w3c;
 
 import android.graphics.Point;
 import android.graphics.Rect;
-import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import androidx.test.uiautomator.Configurator;
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
@@ -28,6 +30,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.stubbing.Answer;
 import org.robolectric.RobolectricTestRunner;
 
 import java.util.ArrayList;
@@ -43,6 +46,7 @@ import io.appium.uiautomator2.model.Session;
 import io.appium.uiautomator2.model.api.actions.W3CItemModel;
 import io.appium.uiautomator2.model.internal.CustomUiDevice;
 import io.appium.uiautomator2.utils.AXWindowHelpers;
+import io.appium.uiautomator2.utils.Device;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -69,7 +73,7 @@ public class ActionsExecutorTests {
     public void setUp() {
         final CustomUiDevice device = mock(CustomUiDevice.class);
         when(device.getDisplaySize(anyInt())).thenReturn(new Point(1080, 2400));
-        org.mockito.stubbing.Answer<Boolean> inject = call -> {
+        Answer<Boolean> inject = call -> {
             MotionEvent event = call.getArgument(0);
             StringBuilder description = new StringBuilder(MotionEvent.actionToString(event.getAction()));
             for (int i = 0; i < event.getPointerCount(); i++) {
@@ -307,6 +311,7 @@ public class ActionsExecutorTests {
 
     @Test
     public void resolveElementOnceAfterPreviousTapAndReuseForRelativeMove() {
+        staticMocks.mock(Device.class);
         AppiumUIA2Driver driver = mock(AppiumUIA2Driver.class);
         staticMocks.mock(AppiumUIA2Driver.class).when(AppiumUIA2Driver::getInstance).thenReturn(driver);
         Session session = mock(Session.class);
@@ -325,6 +330,59 @@ public class ActionsExecutorTests {
         assertTrue(perform(finger("a", move(10), DOWN, UP, target, DOWN, relative, UP)));
         assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10",
                 "ACTION_DOWN 0@85", "ACTION_MOVE 0@95", "ACTION_UP 0@95"), events);
+    }
+
+    @Test
+    public void aDialogHidingTheOriginalWindowDoesNotCancelAnOngoingTouch() {
+        AccessibilityWindowInfo activity = mock(AccessibilityWindowInfo.class);
+        when(activity.isActive()).thenReturn(true);
+        when(activity.getId()).thenReturn(7);
+        List<AccessibilityWindowInfo> windows = new ArrayList<>();
+        windows.add(activity);
+        staticMocks.mock(AXWindowHelpers.class).when(AXWindowHelpers::getWindows).thenReturn(windows);
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        windows.set(0, mock(AccessibilityWindowInfo.class));
+        assertTrue(perform(finger("a", move(12), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@12", "ACTION_UP 0@12"), events);
+    }
+
+    @Test
+    public void elementLookupRestoresIdleTimeoutAfterFailure() {
+        Configurator config = Configurator.getInstance();
+        long timeout = config.getWaitForIdleTimeout();
+        PointerPreparation lookup = new PointerPreparation(0, true);
+        lookup.add(() -> {
+            assertEquals(0L, config.getWaitForIdleTimeout());
+            throw new IllegalStateException("missing target");
+        });
+        assertThrows(IllegalStateException.class, lookup::resolve);
+        assertEquals(timeout, config.getWaitForIdleTimeout());
+    }
+
+    private static String mouse(String... actions) {
+        return finger("m", actions).replace("touch", "mouse");
+    }
+
+    @Test
+    public void aHeldMouseDragsAcrossRequestsAndCanHoverAfterRelease() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouse(move(20), move(40, 40))));
+        assertTrue(perform(mouse(move(50), UP)));
+        assertEquals("ACTION_DOWN 0@10", events.get(0));
+        assertEquals("ACTION_UP 0@50", events.get(events.size() - 1));
+        assertTrue(events.subList(1, events.size() - 1).stream().allMatch(e -> e.startsWith("ACTION_MOVE")));
+        events.clear();
+        assertTrue(perform(mouse(move(50), move(60, 60))));
+        assertEquals("ACTION_HOVER_ENTER 0@50", events.get(0));
+        assertEquals("ACTION_HOVER_EXIT 0@60", events.get(events.size() - 1));
+    }
+
+    @Test
+    public void aHeldMouseIsCancelledOnSessionTeardown() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        touches.cancelQuietly();
+        assertTrue(touches.release());
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_CANCEL 0@10"), events);
     }
 
     private static ActionsExecutor executorOfWheelItems(String items) {

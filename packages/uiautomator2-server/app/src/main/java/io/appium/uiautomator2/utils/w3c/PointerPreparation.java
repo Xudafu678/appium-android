@@ -16,6 +16,8 @@
 
 package io.appium.uiautomator2.utils.w3c;
 
+import androidx.test.uiautomator.Configurator;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -37,8 +39,17 @@ final class PointerPreparation extends InputEventParams {
     }
 
     void resolve() {
-        if (steps != null) {
+        if (steps == null) {
+            return;
+        }
+        // Waiting for idle during a gesture consumes the hold or drag duration.
+        Configurator config = Configurator.getInstance();
+        long timeout = config.getWaitForIdleTimeout();
+        try {
+            config.setWaitForIdleTimeout(0);
             steps.forEach(Runnable::run);
+        } finally {
+            config.setWaitForIdleTimeout(timeout);
         }
     }
 }
