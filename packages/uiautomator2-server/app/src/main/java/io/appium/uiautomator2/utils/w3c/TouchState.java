@@ -122,16 +122,6 @@ public class TouchState {
         return indexOf(source) >= 0;
     }
 
-    String legacyReleaseSource(String source, float x, float y) {
-        if (pressed.size() == 1) {
-            Finger finger = pressed.get(0);
-            if (finger.coords.x == x && finger.coords.y == y) {
-                return finger.source;
-            }
-        }
-        return source;
-    }
-
     private int indexOf(String source) {
         for (int i = 0; i < pressed.size(); i++) {
             if (pressed.get(i).source.equals(source)) {

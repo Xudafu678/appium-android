@@ -34,8 +34,6 @@ import io.appium.uiautomator2.model.Session;
 import io.appium.uiautomator2.model.api.ElementModel;
 import io.appium.uiautomator2.model.api.actions.W3CGestureModel;
 import io.appium.uiautomator2.model.api.actions.W3CItemModel;
-import io.appium.uiautomator2.model.settings.AllowLegacyTouchRelease;
-import io.appium.uiautomator2.model.settings.Settings;
 
 import static io.appium.uiautomator2.utils.w3c.ActionsConstants.ACTION_ITEM_DELTA_X_KEY;
 import static io.appium.uiautomator2.utils.w3c.ActionsConstants.ACTION_ITEM_DELTA_Y_KEY;
@@ -266,21 +264,6 @@ public class ActionsTokenizer {
             throw new ActionsParseException("Missing absolute coordinates for action '" + actionId + "'");
         }
         return position;
-    }
-
-    private String sourceFor(W3CItemModel item, int toolType) {
-        if (toolType == MotionEvent.TOOL_TYPE_FINGER && item.actions.size() == 2
-                && !touches.isPressed(item.id) && ACTION_ITEM_TYPE_POINTER_UP.equals(item.actions.get(1).type)) {
-            W3CGestureModel move = item.actions.get(0);
-            W3CGestureModel up = item.actions.get(1);
-            if (ACTION_ITEM_TYPE_POINTER_MOVE.equals(move.type)
-                    && (move.origin == null || ACTION_ITEM_ORIGIN_VIEWPORT.equals(move.origin))
-                    && move.x != null && move.y != null && (up.button == null || up.button == 0)
-                    && Settings.get(AllowLegacyTouchRelease.class).getValue()) {
-                return touches.legacyReleaseSource(item.id, move.x.floatValue(), move.y.floatValue());
-            }
-        }
-        return item.id;
     }
 
     private void recordEventParams(long timeDeltaMs, @Nullable final InputEventParams newParam) {
@@ -543,13 +526,13 @@ public class ActionsTokenizer {
         }
     }
 
-    private void applyPointerActionToEventsMapping(final W3CItemModel item, final int pointerIndex, boolean singleSource) {
+    private void applyPointerActionToEventsMapping(final W3CItemModel item, final int pointerIndex) {
         final String actionId = item.id;
         final MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
         props.id = pointerIndex;
         props.toolType = actionToToolType(item);
         assertPointersCount(props.toolType, pointerIndex);
-        tokenizedActions.pointerSources.add(singleSource ? sourceFor(item, props.toolType) : actionId);
+        tokenizedActions.pointerSources.add(actionId);
 
         final boolean isToolTypeMouse = props.toolType == MotionEvent.TOOL_TYPE_MOUSE;
         long timeDelta = 0;
@@ -784,7 +767,7 @@ public class ActionsTokenizer {
         }
 
         for (int pointerIdx = 0; pointerIdx < pointerActions.size(); pointerIdx++) {
-            applyPointerActionToEventsMapping(pointerActions.get(pointerIdx), pointerIdx, preprocessedItems.size() == 1);
+            applyPointerActionToEventsMapping(pointerActions.get(pointerIdx), pointerIdx);
         }
 
         for (final W3CItemModel wheelAction : wheelActions) {

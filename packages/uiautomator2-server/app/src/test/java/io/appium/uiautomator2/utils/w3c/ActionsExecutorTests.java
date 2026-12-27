@@ -42,8 +42,6 @@ import io.appium.uiautomator2.model.ElementsCache;
 import io.appium.uiautomator2.model.Session;
 import io.appium.uiautomator2.model.api.actions.W3CItemModel;
 import io.appium.uiautomator2.model.internal.CustomUiDevice;
-import io.appium.uiautomator2.model.settings.AllowLegacyTouchRelease;
-import io.appium.uiautomator2.model.settings.Settings;
 import io.appium.uiautomator2.utils.AXWindowHelpers;
 
 import static org.junit.Assert.assertEquals;
@@ -243,7 +241,7 @@ public class ActionsExecutorTests {
     }
 
     @Test
-    public void unpressedSourceCannotLiftAnotherFingerByDefault() {
+    public void unpressedSourceCannotLiftAnotherFingerAtTheSamePosition() {
         assertTrue(perform(finger("a", move(10), DOWN)));
         assertTrue(perform(finger("b", UP)));
         assertTrue(perform(finger("b", move(10), UP)));
@@ -252,21 +250,13 @@ public class ActionsExecutorTests {
     }
 
     @Test
-    public void legacyReleaseOnlyMatchesOneFingerAtTheSamePosition() {
-        AllowLegacyTouchRelease setting = Settings.get(AllowLegacyTouchRelease.class);
-        setting.update(true);
-        try {
-            assertTrue(perform(finger("a", move(10), DOWN)));
-            assertTrue(perform(finger("b", move(11), UP)));
-            assertTrue(perform(finger("c", move(20), DOWN)));
-            assertTrue(perform(finger("b", move(10), UP)));
-            assertTrue(perform(finger("c", UP)));
-            assertTrue(perform(finger("b", move(10), UP)));
-            assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20",
-                    "ACTION_POINTER_UP(1) 0@10 1@20", "ACTION_UP 0@10"), events);
-        } finally {
-            setting.reset();
-        }
+    public void releaseStillLiftsOriginalFingerAfterUnmatchedUp() {
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        assertTrue(perform(finger("b", move(10), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10"), events);
+        assertTrue(touches.release());
+        assertTrue(touches.release());
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
     }
 
     @Test
