@@ -23,6 +23,7 @@ import android.view.MotionEvent;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import io.appium.uiautomator2.model.api.actions.W3CItemModel;
@@ -102,7 +103,27 @@ public class TouchState {
     }
 
     boolean dispatch(List<MotionInputEventParams> events, List<String> sources, int metaState) {
-        // A zero-duration move and the following up can share the same timestamp.
+        if (events.size() == 1) {
+            return dispatchTick(events, sources, metaState);
+        }
+        // Sources are tokenized independently. Different W3C ticks can share a timestamp
+        // when there are no pauses. Stable sorting keeps source order within each tick.
+        events.sort(Comparator.comparingInt(event -> event.tick));
+        int first = 0;
+        while (first < events.size()) {
+            int end = first + 1;
+            while (end < events.size() && events.get(end).tick == events.get(first).tick) {
+                end++;
+            }
+            if (!dispatchTick(events.subList(first, end), sources, metaState)) {
+                return false;
+            }
+            first = end;
+        }
+        return true;
+    }
+
+    private boolean dispatchTick(List<MotionInputEventParams> events, List<String> sources, int metaState) {
         // Flush pending moves before changing the set of contacts.
         List<Finger> moved = null;
         for (MotionInputEventParams event : events) {

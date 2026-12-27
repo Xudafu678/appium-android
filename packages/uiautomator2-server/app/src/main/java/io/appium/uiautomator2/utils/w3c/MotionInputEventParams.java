@@ -23,10 +23,16 @@ public class MotionInputEventParams extends InputEventParams {
     public MotionEvent.PointerCoords coordinates;
     public int actionCode;
     public int button;
+    final int tick;
 
     public MotionInputEventParams(long startDelta, int actionCode, MotionEvent.PointerCoords coordinates,
                                   int button, MotionEvent.PointerProperties properties) {
-        super();
+        this(startDelta, actionCode, coordinates, button, properties, 0);
+    }
+
+    MotionInputEventParams(long startDelta, int actionCode, MotionEvent.PointerCoords coordinates,
+                           int button, MotionEvent.PointerProperties properties, int tick) {
+        this.tick = tick;
         this.startDelta = startDelta;
         this.actionCode = actionCode;
         this.coordinates = coordinates;

@@ -52,6 +52,8 @@ public class ActionsExecutorTests {
     public final StaticMocks staticMocks = new StaticMocks();
 
     private final List<String> events = new ArrayList<>();
+    private final List<Float> pressures = new ArrayList<>();
+    private final List<Float> sizes = new ArrayList<>();
     private final TouchState touches = new TouchState();
     private int rejectedAction = -1;
 
@@ -65,6 +67,8 @@ public class ActionsExecutorTests {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 description.append(" ").append(event.getPointerId(i)).append("@").append((int) event.getX(i));
             }
+            pressures.add(event.getPressure());
+            sizes.add(event.getSize());
             events.add(description.toString());
             return event.getActionMasked() != rejectedAction;
         });
@@ -88,6 +92,55 @@ public class ActionsExecutorTests {
         String json = "[" + String.join(",", fingers) + "]";
         List<W3CItemModel> models = new Gson().fromJson(json, new TypeToken<List<W3CItemModel>>() { }.getType());
         return touches.perform(models);
+    }
+
+    @Test
+    public void simultaneousTapsWithoutPausesKeepBothFingersDown() {
+        assertTrue(perform(finger("a", move(10), DOWN, UP), finger("b", move(20), DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20",
+                "ACTION_POINTER_UP(0) 0@10 1@20", "ACTION_UP 1@20"), events);
+    }
+
+    @Test
+    public void separateTicksAtTheSameTimestampStaySeparate() {
+        String pause = "{\"type\":\"pause\",\"duration\":0}";
+        assertTrue(perform(finger("a", move(10), pause, pause, DOWN, UP),
+                finger("b", move(20), DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@20", "ACTION_UP 0@20",
+                "ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+    }
+
+    @Test
+    public void interpolatedMovesAndReleaseKeepTouchProperties() {
+        String drag = "{\"type\":\"pointerMove\",\"duration\":120,\"x\":60,\"y\":20,"
+                + "\"pressure\":0.7,\"size\":0.4}";
+        assertTrue(perform(finger("a", move(10), DOWN, PAUSE, drag)));
+        assertTrue(touches.release());
+        assertTrue(events.size() > 3);
+        assertEquals("ACTION_UP 0@60", events.get(events.size() - 1));
+        for (int i = 1; i < events.size(); i++) {
+            assertEquals(0.7f, pressures.get(i), 0.0001f);
+            assertEquals(0.4f, sizes.get(i), 0.0001f);
+        }
+    }
+
+    @Test
+    public void coalesceMovesOnlyWithinTheSameTick() {
+        assertTrue(perform(finger("a", move(10), DOWN, move(12), move(14), UP),
+                finger("b", move(20), DOWN, move(22), move(24), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20",
+                "ACTION_MOVE 0@12 1@22", "ACTION_MOVE 0@14 1@24",
+                "ACTION_POINTER_UP(0) 0@14 1@24", "ACTION_UP 1@24"), events);
+    }
+
+    @Test
+    public void failedMoveDoesNotChangeTheLastAcceptedPressure() {
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        rejectedAction = MotionEvent.ACTION_MOVE;
+        assertFalse(perform(finger("a", "{\"type\":\"pointerMove\",\"duration\":120,"
+                + "\"x\":60,\"y\":20,\"pressure\":0.7}")));
+        assertEquals(Arrays.asList(1f, 0.7f, 1f), pressures);
+        assertEquals("ACTION_UP 0@10", events.get(2));
     }
 
     @Test

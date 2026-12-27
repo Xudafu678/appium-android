@@ -340,7 +340,10 @@ public class ActionsTokenizer {
                 );
             }
         }
-        return extractElementCoordinates(actionId, gesture, origin);
+        MotionEvent.PointerCoords element = extractElementCoordinates(actionId, gesture, origin);
+        result.x = element.x;
+        result.y = element.y;
+        return result;
     }
 
     private void recordEventParams(long timeDeltaMs, @Nullable final InputEventParams newParam) {
@@ -630,7 +633,7 @@ public class ActionsTokenizer {
                 break;
                 case ActionsConstants.ACTION_ITEM_TYPE_POINTER_CANCEL: {
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
-                            MotionEvent.ACTION_CANCEL, new MotionEvent.PointerCoords(), 0, props));
+                            MotionEvent.ACTION_CANCEL, new MotionEvent.PointerCoords(), 0, props, actionItemIdx));
                     isPointerDown = false;
                     recentDownDelta = -1;
                     break;
@@ -648,7 +651,7 @@ public class ActionsTokenizer {
                     chainEntryPointDelta = timeDelta;
                     recentButton = extractButton(gesture, props.toolType);
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta, MotionEvent.ACTION_DOWN,
-                            extractCoordinates(actionId, gestures, actionItemIdx), recentButton, props));
+                            extractCoordinates(actionId, gestures, actionItemIdx), recentButton, props, actionItemIdx));
                     isPointerDown = true;
                     recentDownDelta = timeDelta;
                 }
@@ -667,7 +670,7 @@ public class ActionsTokenizer {
 
                     recentButton = extractButton(gesture, props.toolType);
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta, MotionEvent.ACTION_UP,
-                            extractCoordinates(actionId, gestures, actionItemIdx), recentButton, props));
+                            extractCoordinates(actionId, gestures, actionItemIdx), recentButton, props, actionItemIdx));
                     isPointerDown = false;
                     recentButton = 0;
                     chainEntryPointDelta = timeDelta;
@@ -681,7 +684,7 @@ public class ActionsTokenizer {
                         if (continuingTouch || (isPointerDown && props.toolType == MotionEvent.TOOL_TYPE_FINGER)) {
                             recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
                                     MotionEvent.ACTION_MOVE, extractCoordinates(actionId, gestures, actionItemIdx),
-                                    recentButton, props));
+                                    recentButton, props, actionItemIdx));
                         }
                         break;
                     }
@@ -696,16 +699,23 @@ public class ActionsTokenizer {
                     int actionCode = !isPointerDown && isToolTypeMouse
                             ? MotionEvent.ACTION_HOVER_MOVE
                             : MotionEvent.ACTION_MOVE;
-                    final MotionEvent.PointerCoords startCoordinates = extractCoordinates(actionId, gestures, actionItemIdx - 1);
+                    final MotionEvent.PointerCoords startCoordinates = new MotionEvent.PointerCoords(
+                            extractCoordinates(actionId, gestures, actionItemIdx - 1));
                     final MotionEvent.PointerCoords endCoordinates = extractCoordinates(actionId, gestures, actionItemIdx);
 
+                    // The target action supplies the contact properties for every sample.
+                    // Never mutate the previous request's stored position before injection succeeds.
+                    if (props.toolType == MotionEvent.TOOL_TYPE_FINGER) {
+                        startCoordinates.pressure = endCoordinates.pressure;
+                        startCoordinates.size = endCoordinates.size;
+                    }
                     final long startDelta = timeDelta;
                     final long firstActionDelta = recentDownDelta == startDelta || recentUpDelta == startDelta
                             ? startDelta + EVENT_INJECTION_DELAY_MS : startDelta;
                     long stepsCount = (startDelta + duration - firstActionDelta) / EVENT_INJECTION_DELAY_MS;
                     if (actionCode == MotionEvent.ACTION_HOVER_MOVE && !isHovering) {
                         recordEventParams(firstActionDelta, new MotionInputEventParams(
-                                firstActionDelta, MotionEvent.ACTION_HOVER_ENTER, startCoordinates, 0, props));
+                                firstActionDelta, MotionEvent.ACTION_HOVER_ENTER, startCoordinates, 0, props, actionItemIdx));
                         isHovering = true;
                         if (stepsCount < 3) {
                             // Hover gesture should also include enter and exit
@@ -715,21 +725,22 @@ public class ActionsTokenizer {
                         }
                     } else {
                         recordEventParams(firstActionDelta, new MotionInputEventParams(chainEntryPointDelta, MotionEvent.ACTION_MOVE,
-                                stepsCount <= 1 ? endCoordinates : startCoordinates, recentButton, props));
+                                stepsCount <= 1 ? endCoordinates : startCoordinates, recentButton, props, actionItemIdx));
                     }
                     timeDelta = firstActionDelta + EVENT_INJECTION_DELAY_MS;
 
                     for (long step = 2; step <= stepsCount; step++) {
-                        final MotionEvent.PointerCoords currentCoordinates = new MotionEvent.PointerCoords();
+                        final MotionEvent.PointerCoords currentCoordinates = props.toolType == MotionEvent.TOOL_TYPE_FINGER
+                                ? new MotionEvent.PointerCoords(endCoordinates) : new MotionEvent.PointerCoords();
                         currentCoordinates.x = startCoordinates.x + (endCoordinates.x - startCoordinates.x) / stepsCount * step;
                         currentCoordinates.y = startCoordinates.y + (endCoordinates.y - startCoordinates.y) / stepsCount * step;
                         if (step == stepsCount && isHovering) {
                             recordEventParams(timeDelta, new MotionInputEventParams(
-                                    firstActionDelta, MotionEvent.ACTION_HOVER_EXIT, endCoordinates, 0, props));
+                                    firstActionDelta, MotionEvent.ACTION_HOVER_EXIT, endCoordinates, 0, props, actionItemIdx));
                             isHovering = false;
                         } else {
                             recordEventParams(timeDelta, new MotionInputEventParams(
-                                    chainEntryPointDelta, actionCode, currentCoordinates, recentButton, props));
+                                    chainEntryPointDelta, actionCode, currentCoordinates, recentButton, props, actionItemIdx));
                         }
                         timeDelta += EVENT_INJECTION_DELAY_MS;
                     }
