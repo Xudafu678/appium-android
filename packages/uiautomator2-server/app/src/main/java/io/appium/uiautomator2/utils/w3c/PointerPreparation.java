@@ -21,17 +21,15 @@ import java.util.List;
 
 /** Resolve a moving element once at the start of its tick, before interpolating samples. */
 final class PointerPreparation extends InputEventParams {
-    private final List<Runnable> steps = new ArrayList<>();
-
-    final boolean deferred;
+    private final List<Runnable> steps;
 
     PointerPreparation(int tick, boolean deferred) {
-        this.deferred = deferred;
         this.tick = tick;
+        steps = deferred ? new ArrayList<>() : null;
     }
 
     void add(Runnable step) {
-        if (deferred) {
+        if (steps != null) {
             steps.add(step);
         } else {
             step.run();
@@ -39,6 +37,8 @@ final class PointerPreparation extends InputEventParams {
     }
 
     void resolve() {
-        steps.forEach(Runnable::run);
+        if (steps != null) {
+            steps.forEach(Runnable::run);
+        }
     }
 }

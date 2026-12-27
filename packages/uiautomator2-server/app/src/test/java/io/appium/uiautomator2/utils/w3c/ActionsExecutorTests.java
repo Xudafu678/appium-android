@@ -90,7 +90,11 @@ public class ActionsExecutorTests {
     private static final String PAUSE = "{\"type\":\"pause\",\"duration\":20}";
 
     private static String move(int x) {
-        return "{\"type\":\"pointerMove\",\"duration\":0,\"x\":" + x + ",\"y\":20}";
+        return move(x, 0);
+    }
+
+    private static String move(int x, int duration) {
+        return "{\"type\":\"pointerMove\",\"duration\":" + duration + ",\"x\":" + x + ",\"y\":20}";
     }
 
     private static String finger(String id, String... actions) {
@@ -256,6 +260,21 @@ public class ActionsExecutorTests {
         assertEquals(Arrays.asList("ACTION_DOWN 0@10"), events);
         assertTrue(touches.release());
         assertTrue(touches.release());
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+    }
+
+    @Test
+    public void timedDragCanStartAtAPositionSetByAnEarlierRequest() {
+        assertTrue(perform(finger("a", move(10))));
+        assertTrue(perform(finger("a", DOWN, move(50, 40), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@50", "ACTION_UP 0@50"), events);
+    }
+
+    @Test
+    public void cancelFromAnUnpressedSourceLeavesOtherFingersAlone() {
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        assertTrue(perform(finger("b", "{\"type\":\"pointerCancel\"}")));
+        assertTrue(perform(finger("a", UP)));
         assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
     }
 

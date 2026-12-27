@@ -35,8 +35,8 @@ import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -624,11 +624,6 @@ public class ActionsExecutor {
     }
 
     public boolean execute() {
-        if (actionTokens.isEmpty()) {
-            touches.finish(actionTokens);
-            return true;
-        }
-
         verifyViewportWheelTargets();
         touches.checkWindow();
         boolean success = false;

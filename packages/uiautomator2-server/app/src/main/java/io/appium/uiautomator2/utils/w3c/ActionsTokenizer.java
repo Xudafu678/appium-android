@@ -526,6 +526,45 @@ public class ActionsTokenizer {
         }
     }
 
+    private static boolean isViewportOrigin(W3CGestureModel gesture) {
+        return gesture.origin == null || ACTION_ITEM_ORIGIN_VIEWPORT.equals(gesture.origin);
+    }
+
+    private static MotionEvent.PointerCoords prepareMoveTarget(
+            String actionId, W3CGestureModel gesture, @Nullable MotionEvent.PointerCoords previous,
+            PointerPreparation preparation) {
+        MotionEvent.PointerCoords target = new MotionEvent.PointerCoords();
+        target.size = gesture.size == null ? 1 : gesture.size.floatValue();
+        target.pressure = gesture.pressure == null ? 1 : gesture.pressure.floatValue();
+
+        if (isViewportOrigin(gesture)) {
+            if (gesture.x == null || gesture.y == null) {
+                throw new ActionsParseException("Missing viewport coordinates for '" + actionId + "'");
+            }
+            target.x = gesture.x.floatValue();
+            target.y = gesture.y.floatValue();
+            return target;
+        }
+
+        float dx = gesture.x == null ? 0 : gesture.x.floatValue();
+        float dy = gesture.y == null ? 0 : gesture.y.floatValue();
+        if (ACTION_ITEM_ORIGIN_POINTER.equals(gesture.origin)) {
+            MotionEvent.PointerCoords start = requirePosition(actionId, previous);
+            preparation.add(() -> {
+                target.x = start.x + dx;
+                target.y = start.y + dy;
+            });
+        } else {
+            String elementId = extractElementId(actionId, gesture, gesture.origin);
+            preparation.add(() -> {
+                MotionEvent.PointerCoords center = calculateElementCenter(actionId, gesture.type, elementId);
+                target.x = center.x + dx;
+                target.y = center.y + dy;
+            });
+        }
+        return target;
+    }
+
     private void applyPointerActionToEventsMapping(final W3CItemModel item, final int pointerIndex) {
         final String actionId = item.id;
         final MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
@@ -547,7 +586,6 @@ public class ActionsTokenizer {
         final boolean continuingTouch = touch && touches.isPressed(actionId);
         MotionEvent.PointerCoords position = touch ? touches.coordinates(actionId) : null;
         boolean deferred = false;
-        boolean isFirstPointerMoveAction = !continuingTouch;
         for (int actionItemIdx = 0; actionItemIdx < gestures.size(); actionItemIdx++) {
             final W3CGestureModel gesture = gestures.get(actionItemIdx);
             timeDelta = alignToTick(timeDelta, actionItemIdx);
@@ -613,38 +651,17 @@ public class ActionsTokenizer {
                     }
                 }
                 break;
-                case ACTION_ITEM_TYPE_POINTER_MOVE:
-                try {
+                case ACTION_ITEM_TYPE_POINTER_MOVE: {
                     long duration = alignDuration(extractDuration(item, gesture));
                     final MotionEvent.PointerCoords previous = position;
-                    final MotionEvent.PointerCoords endCoordinates = new MotionEvent.PointerCoords();
-                    endCoordinates.size = gesture.size == null ? 1 : gesture.size.floatValue();
-                    endCoordinates.pressure = gesture.pressure == null ? 1 : gesture.pressure.floatValue();
-                    Object origin = gesture.origin == null ? ACTION_ITEM_ORIGIN_VIEWPORT : gesture.origin;
-                    boolean relative = ACTION_ITEM_ORIGIN_POINTER.equals(origin);
-                    boolean viewport = ACTION_ITEM_ORIGIN_VIEWPORT.equals(origin);
-                    // A later relative move or interpolation may still depend on this element.
-                    deferred |= !viewport && !relative;
-                    PointerPreparation preparation = new PointerPreparation(actionItemIdx, deferred);
-                    if (viewport) {
-                        if (gesture.x == null || gesture.y == null) {
-                            throw new ActionsParseException("Missing viewport coordinates for '" + actionId + "'");
-                        }
-                        endCoordinates.x = gesture.x.floatValue();
-                        endCoordinates.y = gesture.y.floatValue();
-                    } else {
-                        String elementId = relative ? null : extractElementId(actionId, gesture, origin);
-                        if (relative) {
-                            requirePosition(actionId, previous);
-                        }
-                        preparation.add(() -> {
-                            MotionEvent.PointerCoords base = relative ? previous
-                                    : calculateElementCenter(actionId, gesture.type, elementId);
-                            endCoordinates.x = base.x + (gesture.x == null ? 0 : gesture.x.floatValue());
-                            endCoordinates.y = base.y + (gesture.y == null ? 0 : gesture.y.floatValue());
-                        });
+                    // Moves after an element origin can depend on coordinates resolved at dispatch.
+                    if (!isViewportOrigin(gesture) && !ACTION_ITEM_ORIGIN_POINTER.equals(gesture.origin)) {
+                        deferred = true;
                     }
-                    if (preparation.deferred) {
+                    PointerPreparation preparation = new PointerPreparation(actionItemIdx, deferred);
+                    final MotionEvent.PointerCoords endCoordinates =
+                            prepareMoveTarget(actionId, gesture, previous, preparation);
+                    if (deferred) {
                         recordEventParams(timeDelta, preparation);
                     }
                     position = endCoordinates;
@@ -652,17 +669,15 @@ public class ActionsTokenizer {
                         tokenizedActions.positions.put(actionId, position);
                     }
                     if (duration < EVENT_INJECTION_DELAY_MS) {
-                        if (continuingTouch || (isPointerDown && props.toolType == MotionEvent.TOOL_TYPE_FINGER)) {
+                        if (continuingTouch || (touch && isPointerDown)) {
                             recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
                                     MotionEvent.ACTION_MOVE, endCoordinates,
                                     recentButton, props, actionItemIdx));
                         }
                         break;
                     }
-                    if (isFirstPointerMoveAction && !ACTION_ITEM_ORIGIN_POINTER.equals(gesture.origin)) {
-                        // Assume we want to set action start coordinates here,
-                        // because we don't know what the actual screen cursor position is
-                        // before the action starts
+                    // The start position may come from a move-only request.
+                    if (previous == null) {
                         timeDelta += duration;
                         recordEventParams(timeDelta, null);
                         break;
@@ -670,9 +685,8 @@ public class ActionsTokenizer {
                     int actionCode = !isPointerDown && isToolTypeMouse
                             ? MotionEvent.ACTION_HOVER_MOVE
                             : MotionEvent.ACTION_MOVE;
-                    final MotionEvent.PointerCoords startCoordinates = new MotionEvent.PointerCoords(
-                            requirePosition(actionId, previous));
-                    if (preparation.deferred) {
+                    final MotionEvent.PointerCoords startCoordinates = new MotionEvent.PointerCoords(previous);
+                    if (deferred) {
                         preparation.add(() -> {
                             startCoordinates.x = previous.x;
                             startCoordinates.y = previous.y;
@@ -681,7 +695,7 @@ public class ActionsTokenizer {
 
                     // The target action supplies the contact properties for every sample.
                     // Never mutate the previous request's stored position before injection succeeds.
-                    if (props.toolType == MotionEvent.TOOL_TYPE_FINGER) {
+                    if (touch) {
                         startCoordinates.pressure = endCoordinates.pressure;
                         startCoordinates.size = endCoordinates.size;
                     }
@@ -706,7 +720,7 @@ public class ActionsTokenizer {
                     timeDelta = firstActionDelta + EVENT_INJECTION_DELAY_MS;
 
                     for (long step = 2; step <= stepsCount; step++) {
-                        final MotionEvent.PointerCoords currentCoordinates = props.toolType == MotionEvent.TOOL_TYPE_FINGER
+                        final MotionEvent.PointerCoords currentCoordinates = touch
                                 ? new MotionEvent.PointerCoords(endCoordinates) : new MotionEvent.PointerCoords();
                         final float fraction = (float) step / stepsCount;
                         preparation.add(() -> {
@@ -724,8 +738,6 @@ public class ActionsTokenizer {
                         timeDelta += EVENT_INJECTION_DELAY_MS;
                     }
                     timeDelta = startDelta + duration;
-                } finally {
-                    isFirstPointerMoveAction = false;
                 }
                 break;
                 default:

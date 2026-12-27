@@ -173,10 +173,13 @@ public class TouchState {
                     }
                     break;
                 case MotionEvent.ACTION_CANCEL:
-                    if (!pressed.isEmpty() && !inject(MotionEvent.ACTION_CANCEL, pressed, metaState)) {
-                        return false;
+                    // Android cancels the entire gesture, so only an active finger can cancel it.
+                    if (index >= 0) {
+                        if (!inject(MotionEvent.ACTION_CANCEL, pressed, metaState)) {
+                            return false;
+                        }
+                        pressed.clear();
                     }
-                    pressed.clear();
                     break;
                 default:
                     break;
