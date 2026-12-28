@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 public class ActionTokens {
+    boolean hasElementMoves;
     boolean restartsHeldTouch;
     final Map<String, MotionEvent.PointerCoords> positions = new HashMap<>();
     final List<String> pointerSources = new ArrayList<>();

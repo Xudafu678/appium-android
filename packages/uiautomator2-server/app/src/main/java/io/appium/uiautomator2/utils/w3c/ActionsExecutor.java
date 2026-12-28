@@ -50,6 +50,7 @@ import io.appium.uiautomator2.common.exceptions.UiAutomator2Exception;
 import io.appium.uiautomator2.model.internal.CustomUiDevice;
 import io.appium.uiautomator2.model.settings.CurrentDisplayId;
 import io.appium.uiautomator2.model.settings.Settings;
+import io.appium.uiautomator2.utils.Device;
 import io.appium.uiautomator2.utils.Logger;
 
 import static androidx.test.platform.app.InstrumentationRegistry.getInstrumentation;
@@ -519,6 +520,9 @@ public class ActionsExecutor {
         if (actionTokens.restartsHeldTouch) {
             touches.checkWindow();
         }
+        if (actionTokens.hasElementMoves && !touches.hasPressedPointers()) {
+            Device.waitForIdle();
+        }
         boolean success = false;
         try {
             success = dispatch();
@@ -555,6 +559,14 @@ public class ActionsExecutor {
                     end++;
                 }
                 List<InputEventParams> tick = events.subList(first, end);
+                // Time spent resolving a moving element must not shorten the next hold or drag.
+                for (InputEventParams event : tick) {
+                    if (event instanceof PointerPreparation) {
+                        long before = System.nanoTime();
+                        ((PointerPreparation) event).resolve();
+                        nextEventTimestampNs += System.nanoTime() - before;
+                    }
+                }
                 if (!dispatchTick(tick, startTimestampMs, depressedMetaKeys)) {
                     return false;
                 }

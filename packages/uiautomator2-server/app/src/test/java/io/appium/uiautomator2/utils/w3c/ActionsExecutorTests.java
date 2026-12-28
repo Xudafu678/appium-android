@@ -17,9 +17,11 @@
 package io.appium.uiautomator2.utils.w3c;
 
 import android.graphics.Point;
+import android.graphics.Rect;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityWindowInfo;
 
+import androidx.test.uiautomator.Configurator;
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
@@ -37,9 +39,14 @@ import java.util.List;
 
 import io.appium.uiautomator2.StaticMocks;
 import io.appium.uiautomator2.common.exceptions.MoveTargetOutOfBoundsException;
+import io.appium.uiautomator2.model.AndroidElement;
+import io.appium.uiautomator2.model.AppiumUIA2Driver;
+import io.appium.uiautomator2.model.ElementsCache;
+import io.appium.uiautomator2.model.Session;
 import io.appium.uiautomator2.model.api.actions.W3CItemModel;
 import io.appium.uiautomator2.model.internal.CustomUiDevice;
 import io.appium.uiautomator2.utils.AXWindowHelpers;
+import io.appium.uiautomator2.utils.Device;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -303,6 +310,29 @@ public class ActionsExecutorTests {
     }
 
     @Test
+    public void resolveElementOnceAfterPreviousTapAndReuseForRelativeMove() {
+        staticMocks.mock(Device.class);
+        AppiumUIA2Driver driver = mock(AppiumUIA2Driver.class);
+        staticMocks.mock(AppiumUIA2Driver.class).when(AppiumUIA2Driver::getInstance).thenReturn(driver);
+        Session session = mock(Session.class);
+        ElementsCache cache = mock(ElementsCache.class);
+        AndroidElement element = mock(AndroidElement.class);
+        when(driver.getSessionOrThrow()).thenReturn(session);
+        when(session.getElementsCache()).thenReturn(cache);
+        when(cache.get("target")).thenReturn(element);
+        when(element.getBounds()).thenAnswer(call -> {
+            assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+            return new Rect(70, 10, 90, 30);
+        });
+
+        String target = move(5).replace("}", ",\"origin\":\"target\"}");
+        String relative = move(10).replace("}", ",\"origin\":\"pointer\"}");
+        assertTrue(perform(finger("a", move(10), DOWN, UP, target, DOWN, relative, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10",
+                "ACTION_DOWN 0@85", "ACTION_MOVE 0@95", "ACTION_UP 0@95"), events);
+    }
+
+    @Test
     public void aDialogHidingTheOriginalWindowDoesNotCancelAnOngoingTouch() {
         AccessibilityWindowInfo activity = mock(AccessibilityWindowInfo.class);
         when(activity.isActive()).thenReturn(true);
@@ -314,6 +344,19 @@ public class ActionsExecutorTests {
         windows.set(0, mock(AccessibilityWindowInfo.class));
         assertTrue(perform(finger("a", move(12), UP)));
         assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@12", "ACTION_UP 0@12"), events);
+    }
+
+    @Test
+    public void elementLookupRestoresIdleTimeoutAfterFailure() {
+        Configurator config = Configurator.getInstance();
+        long timeout = config.getWaitForIdleTimeout();
+        PointerPreparation lookup = new PointerPreparation(0, true);
+        lookup.add(() -> {
+            assertEquals(0L, config.getWaitForIdleTimeout());
+            throw new IllegalStateException("missing target");
+        });
+        assertThrows(IllegalStateException.class, lookup::resolve);
+        assertEquals(timeout, config.getWaitForIdleTimeout());
     }
 
     @Test

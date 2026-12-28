@@ -531,7 +531,8 @@ public class ActionsTokenizer {
     }
 
     private static MotionEvent.PointerCoords prepareMoveTarget(
-            String actionId, W3CGestureModel gesture, @Nullable MotionEvent.PointerCoords previous) {
+            String actionId, W3CGestureModel gesture, @Nullable MotionEvent.PointerCoords previous,
+            PointerPreparation preparation) {
         MotionEvent.PointerCoords target = new MotionEvent.PointerCoords();
         target.size = gesture.size == null ? 1 : gesture.size.floatValue();
         target.pressure = gesture.pressure == null ? 1 : gesture.pressure.floatValue();
@@ -549,13 +550,17 @@ public class ActionsTokenizer {
         float dy = gesture.y == null ? 0 : gesture.y.floatValue();
         if (ACTION_ITEM_ORIGIN_POINTER.equals(gesture.origin)) {
             MotionEvent.PointerCoords start = requirePosition(actionId, previous);
-            target.x = start.x + dx;
-            target.y = start.y + dy;
+            preparation.add(() -> {
+                target.x = start.x + dx;
+                target.y = start.y + dy;
+            });
         } else {
             String elementId = extractElementId(actionId, gesture, gesture.origin);
-            MotionEvent.PointerCoords center = calculateElementCenter(actionId, gesture.type, elementId);
-            target.x = center.x + dx;
-            target.y = center.y + dy;
+            preparation.add(() -> {
+                MotionEvent.PointerCoords center = calculateElementCenter(actionId, gesture.type, elementId);
+                target.x = center.x + dx;
+                target.y = center.y + dy;
+            });
         }
         return target;
     }
@@ -583,6 +588,7 @@ public class ActionsTokenizer {
         if (touch) {
             position = touches.coordinates(actionId);
         }
+        boolean deferred = false;
         for (int actionItemIdx = 0; actionItemIdx < gestures.size(); actionItemIdx++) {
             final boolean hasPress = isPointerDown || continuingTouch;
             final W3CGestureModel gesture = gestures.get(actionItemIdx);
@@ -654,7 +660,17 @@ public class ActionsTokenizer {
                 case ACTION_ITEM_TYPE_POINTER_MOVE: {
                     long duration = alignDuration(extractDuration(item, gesture));
                     final MotionEvent.PointerCoords previous = position;
-                    final MotionEvent.PointerCoords endCoordinates = prepareMoveTarget(actionId, gesture, previous);
+                    // Moves after an element origin can depend on coordinates resolved at dispatch.
+                    if (!isViewportOrigin(gesture) && !ACTION_ITEM_ORIGIN_POINTER.equals(gesture.origin)) {
+                        tokenizedActions.hasElementMoves = true;
+                        deferred = true;
+                    }
+                    PointerPreparation preparation = new PointerPreparation(actionItemIdx, deferred);
+                    final MotionEvent.PointerCoords endCoordinates =
+                            prepareMoveTarget(actionId, gesture, previous, preparation);
+                    if (deferred) {
+                        recordEventParams(timeDelta, preparation);
+                    }
                     position = endCoordinates;
                     if (touch) {
                         tokenizedActions.positions.put(actionId, position);
@@ -677,6 +693,13 @@ public class ActionsTokenizer {
                             ? MotionEvent.ACTION_HOVER_MOVE
                             : MotionEvent.ACTION_MOVE;
                     final MotionEvent.PointerCoords startCoordinates = new MotionEvent.PointerCoords(previous);
+                    if (deferred) {
+                        preparation.add(() -> {
+                            startCoordinates.x = previous.x;
+                            startCoordinates.y = previous.y;
+                        });
+                    }
+
                     // The target action supplies the contact properties for every sample.
                     // Never mutate the previous request's stored position before injection succeeds.
                     if (touch) {
@@ -707,8 +730,10 @@ public class ActionsTokenizer {
                         final MotionEvent.PointerCoords currentCoordinates = touch
                                 ? new MotionEvent.PointerCoords(endCoordinates) : new MotionEvent.PointerCoords();
                         final float fraction = (float) step / stepsCount;
-                        currentCoordinates.x = startCoordinates.x + (endCoordinates.x - startCoordinates.x) * fraction;
-                        currentCoordinates.y = startCoordinates.y + (endCoordinates.y - startCoordinates.y) * fraction;
+                        preparation.add(() -> {
+                            currentCoordinates.x = startCoordinates.x + (endCoordinates.x - startCoordinates.x) * fraction;
+                            currentCoordinates.y = startCoordinates.y + (endCoordinates.y - startCoordinates.y) * fraction;
+                        });
                         if (step == stepsCount && isHovering) {
                             recordEventParams(timeDelta, new MotionInputEventParams(
                                     firstActionDelta, MotionEvent.ACTION_HOVER_EXIT, endCoordinates, 0, props, actionItemIdx));
