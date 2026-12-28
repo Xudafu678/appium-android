@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ActionTokens {
+    final List<String> pointerSources = new ArrayList<>();
     private final LongSparseArray<List<InputEventParams>> tokenizedActions = new LongSparseArray<>();
 
     public void addEventAt(long timeDelta, @Nullable InputEventParams event) {

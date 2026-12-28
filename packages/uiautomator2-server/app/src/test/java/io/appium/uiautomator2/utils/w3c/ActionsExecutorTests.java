@@ -17,6 +17,8 @@
 package io.appium.uiautomator2.utils.w3c;
 
 import android.graphics.Point;
+import android.view.MotionEvent;
+
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
@@ -25,8 +27,11 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.stubbing.Answer;
 import org.robolectric.RobolectricTestRunner;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import io.appium.uiautomator2.StaticMocks;
@@ -35,8 +40,10 @@ import io.appium.uiautomator2.model.api.actions.W3CItemModel;
 import io.appium.uiautomator2.model.internal.CustomUiDevice;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -46,11 +53,113 @@ public class ActionsExecutorTests {
     @Rule
     public final StaticMocks staticMocks = new StaticMocks();
 
+    private final List<String> events = new ArrayList<>();
+    private final List<Float> pressures = new ArrayList<>();
+    private final List<Float> sizes = new ArrayList<>();
+    private int rejectedAction = -1;
+
     @Before
     public void setUp() {
         final CustomUiDevice device = mock(CustomUiDevice.class);
         when(device.getDisplaySize(anyInt())).thenReturn(new Point(1080, 2400));
+        Answer<Boolean> inject = call -> {
+            MotionEvent event = call.getArgument(0);
+            StringBuilder description = new StringBuilder(MotionEvent.actionToString(event.getAction()));
+            for (int i = 0; i < event.getPointerCount(); i++) {
+                description.append(" ").append(event.getPointerId(i)).append("@").append((int) event.getX(i));
+            }
+            pressures.add(event.getPressure());
+            sizes.add(event.getSize());
+            events.add(description.toString());
+            return event.getActionMasked() != rejectedAction;
+        };
+        when(device.injectInputEvent(any(MotionEvent.class))).thenAnswer(inject);
+        when(device.injectInputEventAsync(any(MotionEvent.class))).thenAnswer(inject);
         staticMocks.mock(CustomUiDevice.class).when(CustomUiDevice::getInstance).thenReturn(device);
+    }
+
+    private static final String DOWN = "{\"type\":\"pointerDown\",\"button\":0}";
+    private static final String UP = "{\"type\":\"pointerUp\",\"button\":0}";
+    private static final String PAUSE = "{\"type\":\"pause\",\"duration\":20}";
+
+    private static String move(int x) {
+        return move(x, 0);
+    }
+
+    private static String move(int x, int duration) {
+        return "{\"type\":\"pointerMove\",\"duration\":" + duration + ",\"x\":" + x + ",\"y\":20}";
+    }
+
+    private static String finger(String id, String... actions) {
+        return "{\"type\":\"pointer\",\"id\":\"" + id + "\",\"parameters\":{\"pointerType\":\"touch\"},"
+                + "\"actions\":[" + String.join(",", actions) + "]}";
+    }
+
+    private boolean perform(String... fingers) {
+        String json = "[" + String.join(",", fingers) + "]";
+        List<W3CItemModel> models = new Gson().fromJson(json, new TypeToken<List<W3CItemModel>>() { }.getType());
+        ActionTokens tokens = new ActionsTokenizer().tokenize(new ActionsPreprocessor().preprocess(models));
+        return new ActionsExecutor(tokens).execute();
+    }
+
+    @Test
+    public void simultaneousTapsWithoutPausesKeepBothFingersDown() {
+        assertTrue(perform(finger("a", move(10), DOWN, UP), finger("b", move(20), DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20",
+                "ACTION_POINTER_UP(0) 0@10 1@20", "ACTION_UP 1@20"), events);
+    }
+
+    @Test
+    public void separateTicksAtTheSameTimestampStaySeparate() {
+        String pause = "{\"type\":\"pause\",\"duration\":0}";
+        assertTrue(perform(finger("a", move(10), pause, pause, DOWN, UP),
+                finger("b", move(20), DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@20", "ACTION_UP 0@20",
+                "ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+    }
+
+    @Test
+    public void interpolatedMovesAndReleaseKeepTouchProperties() {
+        String drag = "{\"type\":\"pointerMove\",\"duration\":120,\"x\":60,\"y\":20,"
+                + "\"pressure\":0.7,\"size\":0.4}";
+        assertTrue(perform(finger("a", move(10), DOWN, PAUSE, drag, UP)));
+        assertTrue(events.size() > 3);
+        assertEquals("ACTION_UP 0@60", events.get(events.size() - 1));
+        for (int i = 1; i < events.size(); i++) {
+            assertEquals(0.7f, pressures.get(i), 0.0001f);
+            assertEquals(0.4f, sizes.get(i), 0.0001f);
+        }
+    }
+
+    @Test
+    public void coalesceMovesOnlyWithinTheSameTick() {
+        assertTrue(perform(finger("a", move(10), DOWN, move(12), move(14), UP),
+                finger("b", move(20), DOWN, move(22), move(24), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20",
+                "ACTION_MOVE 0@12 1@22", "ACTION_MOVE 0@14 1@24",
+                "ACTION_POINTER_UP(0) 0@14 1@24", "ACTION_UP 1@24"), events);
+    }
+
+    @Test
+    public void liftFirstFingerWhileAnotherPauses() {
+        assertTrue(perform(finger("a", move(10), DOWN, PAUSE, UP),
+                finger("b", move(20), DOWN, PAUSE, PAUSE, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20",
+                "ACTION_POINTER_UP(0) 0@10 1@20", "ACTION_UP 1@20"), events);
+    }
+
+    @Test
+    public void rejectedSecondFingerCancelsTheFirst() {
+        rejectedAction = MotionEvent.ACTION_POINTER_DOWN;
+        assertFalse(perform(finger("a", move(10), DOWN), finger("b", move(20), DOWN)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20", "ACTION_CANCEL 0@10"), events);
+    }
+
+    @Test
+    public void unmatchedUpDoesNotInterruptAnInstantDrag() {
+        String otherUp = "{\"type\":\"pointerUp\",\"button\":1}";
+        assertTrue(perform(finger("a", move(10), DOWN, otherUp, move(30), UP, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@30", "ACTION_UP 0@30"), events);
     }
 
     private static ActionsExecutor executorOfWheelItems(String items) {
