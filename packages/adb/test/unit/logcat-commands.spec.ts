@@ -84,6 +84,57 @@ describe('logcat commands', function () {
       );
       assert.ok(!rejectedWithLogcat);
     });
+    it('should default empty tags with valid priorities and preserve colons inside tags', async function () {
+      const conn = new events.EventEmitter();
+      (conn as any).start = () => {};
+      currentSubProcess = sandbox
+        .stub()
+        .withArgs('dummyPath', ['logcat', '-v', 'brief', '*:W', 'my:tag:E', 'my:tag:v'])
+        .onFirstCall()
+        .returns(conn);
+      setTimeout(function () {
+        conn.emit('line-stdout', 'ready');
+      }, 0);
+      await logcat.startCapture({
+        format: 'brief',
+        filterSpecs: [':W', 'my:tag:E', 'my:tag:invalid'],
+      });
+    });
+    it('should clear the startup timeout when output arrives and settle when stopped early', async function () {
+      const clock = sandbox.useFakeTimers();
+      try {
+        const lc = new Logcat({adb, debug: false, debugTrace: false});
+        const conn1 = new events.EventEmitter();
+        (conn1 as any).start = async () => {};
+        currentSubProcess = () => conn1;
+
+        const start1 = lc.startCapture();
+        await Promise.resolve();
+        await Promise.resolve();
+        assert.equal(clock.countTimers(), 1);
+        conn1.emit('line-stdout', 'first line');
+        await start1;
+        assert.equal(clock.countTimers(), 0);
+
+        const conn2 = new events.EventEmitter();
+        (conn2 as any).isRunning = true;
+        (conn2 as any).start = async () => {};
+        (conn2 as any).stop = async () => {
+          (conn2 as any).isRunning = false;
+        };
+        currentSubProcess = () => conn2;
+
+        const start2 = lc.startCapture();
+        await Promise.resolve();
+        await Promise.resolve();
+        assert.equal(clock.countTimers(), 1);
+        await lc.stopCapture();
+        await start2;
+        assert.equal(clock.countTimers(), 0);
+      } finally {
+        clock.restore();
+      }
+    });
   });
 
   describe('getLogs', function () {

@@ -37,6 +37,7 @@ export class Logcat extends EventEmitter {
   private readonly logs: LRUCache<number, [string, number]>;
   private logIndexSinceLastRequest: number | null;
   private proc: SubProcess | null;
+  private startupResolver: (() => void) | null;
 
   constructor(opts: LogcatOptions) {
     super();
@@ -50,24 +51,47 @@ export class Logcat extends EventEmitter {
     });
     this.logIndexSinceLastRequest = null;
     this.proc = null;
+    this.startupResolver = null;
   }
 
   async startCapture(opts: StartCaptureOptions = {}): Promise<void> {
     let started = false;
+    let startupTimer: NodeJS.Timeout | undefined;
     return await new Promise<void>((_resolve, _reject) => {
-      const resolve = function (...args: any[]) {
-        started = true;
-        _resolve(...args);
+      const cleanup = () => {
+        if (startupTimer !== undefined) {
+          clearTimeout(startupTimer);
+          startupTimer = undefined;
+        }
+        if (this.startupResolver === resolve) {
+          this.startupResolver = null;
+        }
       };
-      const reject = function (...args: any[]) {
+      const resolve = () => {
+        if (started) {
+          return;
+        }
         started = true;
-        _reject(...args);
+        cleanup();
+        _resolve();
       };
+      const reject = (err: unknown) => {
+        if (started) {
+          return;
+        }
+        started = true;
+        cleanup();
+        _reject(err);
+      };
+      this.startupResolver = resolve;
 
       void (async () => {
         try {
           if (this.clearLogs) {
             await this.clear();
+          }
+          if (started) {
+            return;
           }
 
           const {format = DEFAULT_FORMAT, filterSpecs = []} = opts;
@@ -101,8 +125,10 @@ export class Logcat extends EventEmitter {
             resolve();
           });
           await this.proc.start(0);
-          // resolve after a timeout, even if no output was recorded
-          setTimeout(resolve, LOGCAT_PROC_STARTUP_TIMEOUT);
+          if (!started) {
+            // resolve after a timeout, even if no output was recorded
+            startupTimer = setTimeout(resolve, LOGCAT_PROC_STARTUP_TIMEOUT);
+          }
         } catch (e) {
           reject(e);
         }
@@ -112,14 +138,18 @@ export class Logcat extends EventEmitter {
 
   async stopCapture(): Promise<void> {
     log.debug('Stopping logcat capture');
-    if (!this.proc?.isRunning) {
-      log.debug('Logcat already stopped');
+    try {
+      if (!this.proc?.isRunning) {
+        log.debug('Logcat already stopped');
+        this.proc = null;
+        return;
+      }
+      this.proc.removeAllListeners('exit');
+      await this.proc.stop();
       this.proc = null;
-      return;
+    } finally {
+      this.startupResolver?.();
     }
-    this.proc.removeAllListeners('exit');
-    await this.proc.stop();
-    this.proc = null;
   }
 
   getLogs(): LogEntry[] {
@@ -197,7 +227,9 @@ function toLogEntry(message: string, timestamp: number): LogEntry {
 }
 
 function requireSpec(spec: string): string {
-  const [tag, priority] = spec.split(':');
+  const separatorIndex = spec.lastIndexOf(':');
+  const tag = spec.slice(0, separatorIndex);
+  const priority = spec.slice(separatorIndex + 1);
   let resultTag = tag;
   if (!resultTag) {
     log.info(`The tag value in spec '${spec}' cannot be empty`);
@@ -215,7 +247,7 @@ function requireSpec(spec: string): string {
     log.info(`Defaulting to Verbose (${DEFAULT_PRIORITY})`);
     return `${resultTag}:${DEFAULT_PRIORITY}`;
   }
-  return spec;
+  return `${resultTag}:${priority}`;
 }
 
 function formatFilterSpecs(filterSpecs: string | string[]): string[] {
