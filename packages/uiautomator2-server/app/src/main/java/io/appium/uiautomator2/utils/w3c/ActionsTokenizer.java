@@ -103,26 +103,18 @@ public class ActionsTokenizer {
         if (gesture.button != null && gesture.button < 0) {
             throw new ActionsParseException("Pointer button cannot be negative");
         }
-        if (toolType == MotionEvent.TOOL_TYPE_FINGER) {
-            // Ignore button code conversion for the unsupported tool type
-            return gesture.button == null ? 0 : gesture.button;
-        }
-
+        // Compare W3C button numbers across requests. Only convert mouse buttons at injection.
         int button = gesture.button == null ? MOUSE_BUTTON_LEFT : gesture.button;
-        // W3C button codes are different from Android constants. Converting...
+        if (toolType != MotionEvent.TOOL_TYPE_STYLUS) {
+            return button;
+        }
         switch (button) {
             case MOUSE_BUTTON_LEFT:
-                if (toolType == MotionEvent.TOOL_TYPE_STYLUS) {
-                    return MotionEvent.BUTTON_STYLUS_PRIMARY;
-                }
-                return MotionEvent.BUTTON_PRIMARY;
+                return MotionEvent.BUTTON_STYLUS_PRIMARY;
             case MOUSE_BUTTON_MIDDLE:
                 return MotionEvent.BUTTON_TERTIARY;
             case MOUSE_BUTTON_RIGHT:
-                if (toolType == MotionEvent.TOOL_TYPE_STYLUS) {
-                    return MotionEvent.BUTTON_STYLUS_SECONDARY;
-                }
-                return MotionEvent.BUTTON_SECONDARY;
+                return MotionEvent.BUTTON_STYLUS_SECONDARY;
             default:
                 return button;
         }
@@ -611,7 +603,7 @@ public class ActionsTokenizer {
                         throw new ActionsParseException("Another mouse is already pressed");
                     }
                     int button = extractButton(gesture, props.toolType);
-                    if (touch && isPointerDown && button == recentButton) {
+                    if (tracksPress && isPointerDown && button == recentButton) {
                         break;
                     }
                     if (isPointerDown || recentDownDelta == timeDelta) {
@@ -630,7 +622,7 @@ public class ActionsTokenizer {
                     recentButton = button;
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta, MotionEvent.ACTION_DOWN,
                             requirePosition(actionId, position), recentButton, props, actionItemIdx));
-                    if (touch) {
+                    if (tracksPress) {
                         recentUpDelta = -1;
                     }
                     isPointerDown = true;
@@ -656,7 +648,7 @@ public class ActionsTokenizer {
                     recentButton = 0;
                     chainEntryPointDelta = timeDelta;
                     recentUpDelta = timeDelta;
-                    if (touch) {
+                    if (tracksPress) {
                         recentDownDelta = -1;
                     }
                 }

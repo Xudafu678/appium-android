@@ -84,10 +84,27 @@ final class MouseState {
         downTime = 0;
     }
 
+    private static int buttonState(int button) {
+        switch (button) {
+            case ActionsConstants.MOUSE_BUTTON_LEFT:
+                return MotionEvent.BUTTON_PRIMARY;
+            case ActionsConstants.MOUSE_BUTTON_MIDDLE:
+                return MotionEvent.BUTTON_TERTIARY;
+            case ActionsConstants.MOUSE_BUTTON_RIGHT:
+                return MotionEvent.BUTTON_SECONDARY;
+            case 3:
+                return MotionEvent.BUTTON_BACK;
+            case 4:
+                return MotionEvent.BUTTON_FORWARD;
+            default:
+                return 0;
+        }
+    }
+
     private boolean inject(int action, MotionInputEventParams event, int metaState, boolean sync) {
         long now = SystemClock.uptimeMillis();
-        boolean released = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
-        int buttons = released ? 0 : event.button;
+        boolean pressed = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE;
+        int buttons = pressed ? buttonState(event.button) : 0;
         MotionEvent motion = MotionEvent.obtain(downTime == 0 ? now : downTime, now, action, 1,
                 new MotionEvent.PointerProperties[]{event.properties},
                 new MotionEvent.PointerCoords[]{event.coordinates},

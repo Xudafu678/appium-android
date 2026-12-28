@@ -57,6 +57,7 @@ public class ActionsExecutorTests {
     public final StaticMocks staticMocks = new StaticMocks();
 
     private final List<String> events = new ArrayList<>();
+    private final List<Integer> buttonStates = new ArrayList<>();
     private final List<Float> pressures = new ArrayList<>();
     private final List<Float> sizes = new ArrayList<>();
     private final TouchState touches = new TouchState();
@@ -72,6 +73,7 @@ public class ActionsExecutorTests {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 description.append(" ").append(event.getPointerId(i)).append("@").append((int) event.getX(i));
             }
+            buttonStates.add(event.getButtonState());
             pressures.add(event.getPressure());
             sizes.add(event.getSize());
             events.add(description.toString());
@@ -337,6 +339,45 @@ public class ActionsExecutorTests {
         assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@20"), events);
         assertTrue(perform(finger("a", UP)));
         assertEquals("ACTION_UP 0@20", events.get(2));
+    }
+
+    @Test
+    public void forwardButtonCannotReleaseTheMiddleButton() {
+        String middleDown = "{\"type\":\"pointerDown\",\"button\":1}";
+        String forwardUp = "{\"type\":\"pointerUp\",\"button\":4}";
+        String middleUp = "{\"type\":\"pointerUp\",\"button\":1}";
+        assertTrue(perform(mouse(move(10), middleDown)));
+        assertTrue(perform(mouse(forwardUp)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10"), events);
+        assertTrue(perform(mouse(middleUp)));
+        assertEquals("ACTION_UP 0@10", events.get(1));
+    }
+
+    @Test
+    public void mouseButtonsUseAndroidMasksOnlyDuringPressAndDrag() {
+        int[] masks = {MotionEvent.BUTTON_PRIMARY, MotionEvent.BUTTON_TERTIARY,
+                MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_BACK, MotionEvent.BUTTON_FORWARD};
+        for (int button = 0; button < masks.length; button++) {
+            String down = "{\"type\":\"pointerDown\",\"button\":" + button + "}";
+            String up = "{\"type\":\"pointerUp\",\"button\":" + button + "}";
+            buttonStates.clear();
+            assertTrue(perform(mouse(move(10), down, move(20), up)));
+            assertEquals(Arrays.asList(masks[button], masks[button], 0), buttonStates);
+        }
+    }
+
+    @Test
+    public void pressingAHeldMouseButtonAgainIsANoOp() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouse(DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+    }
+
+    @Test
+    public void mouseClicksInAdjacentTicksKeepBothReleases() {
+        assertTrue(perform(mouse(move(10), DOWN, UP, DOWN, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10",
+                "ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
     }
 
     @Test
