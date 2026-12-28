@@ -16,7 +16,7 @@ The output (the shaded jar) is written to `build/libs/`.
 
 ## Releases
 
-1. Lerna bumps `package.json` and, through the `version` script, `xpath2Version` in `gradle.properties`.
-2. The release workflow creates a plain `vX.Y.Z` tag for that version (JitPack ignores Lerna's `name@X.Y.Z` tags) and requests the artifact from JitPack so it is built before anyone depends on it.
+1. `@appium/releaser` bumps `package.json` and, through the `version` script, `xpath2Version` in `gradle.properties`.
+2. The release workflow creates a plain `vX.Y.Z` tag for that version (JitPack ignores the `name@X.Y.Z` release tags) and requests the artifact from JitPack so it is built before anyone depends on it.
 
 `jitpack.yml` at the repository root builds the package with `./gradlew clean publishToMavenLocal -x test` on JDK 17. Run `npm run package:local --workspace @appium/xpath2-processor` to reproduce it locally (installs into `~/.m2`).

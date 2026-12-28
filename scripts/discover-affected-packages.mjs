@@ -93,7 +93,7 @@ async function main() {
     console.log(`  - ${dir}`);
   }
 
-  // lerna --scope needs npm package names, not directory names.
+  // npm --workspace gets package names, not directory names.
   const unitPackageNamesJson = JSON.stringify(selected.map((dir) => pkgByDir.get(dir).name));
   if (githubOutput) {
     await appendFile(githubOutput, `unit_packages=${unitPackageNamesJson}\n`);

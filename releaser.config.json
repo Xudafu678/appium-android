@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/@appium/releaser/schema/releaser.config.schema.json",
+  "schemaRev": 1,
+  "allowBranches": ["main"],
+  "ignoreChanges": ["**/test/**", "**/*.md"],
+  "skipIfOnlyCommits": ["chore(deps-dev)"],
+  "changelogTypes": [
+    {"type": "feat", "section": "Features"},
+    {"type": "fix", "section": "Bug Fixes"},
+    {"type": "perf", "section": "Performance Improvements"},
+    {"type": "revert", "section": "Reverts"},
+    {"type": "refactor", "section": "Code Refactoring"},
+    {"type": "chore", "scope": "deps-dev", "section": "Miscellaneous Chores", "effect": "hidden"},
+    {"type": "chore", "section": "Miscellaneous Chores"}
+  ],
+  "assets": {
+    "io.appium.settings": ["packages/settings/apks/settings_apk-debug.apk"],
+    "appium-uiautomator2-server": [
+      "packages/uiautomator2-server/apks/appium-uiautomator2-server-v{version}.apk",
+      "packages/uiautomator2-server/apks/appium-uiautomator2-server-debug-androidTest.apk"
+    ],
+    "compose-playground": [
+      "packages/compose-playground/ComposePlayground-debug.apk",
+      "packages/compose-playground/ComposePlayground-release.apk"
+    ],
+    "android-apidemos": [
+      "packages/android-apidemos/ApiDemos-debug.apk",
+      "packages/android-apidemos/ApiDemos-release.apk"
+    ]
+  }
+}

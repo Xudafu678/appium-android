@@ -4,8 +4,8 @@ on:
   push:
     branches:
       - main
-  # Manual/recovery runs live in this file too: npm's trusted publisher (OIDC) matches the
-  # top-level workflow file, so a reusable-workflow wrapper can't publish.
+  # Manual runs live in this file too: npm's trusted publisher (OIDC) matches the top-level workflow
+  # file, so a reusable-workflow wrapper can't publish. A run picks up what an earlier one left out.
   workflow_dispatch:
     inputs:
       dry_run:
@@ -13,17 +13,10 @@ on:
         required: true
         type: boolean
         default: true
-      recover_missing_only:
-        description: 'Recovery mode: skip version bump, publish only packages missing on npm at their current package.json version'
-        required: true
-        type: boolean
-        default: false
 
+# The release job asks for what it writes.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-  id-token: write # to enable use of OIDC for trusted publishing and npm provenance
+  contents: read
 
 # Avoid two releases racing each other; queue rather than cancel a publish in progress.
 concurrency:
@@ -31,41 +24,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # `lerna publish` fails with EBEHIND if main moved on after this run was triggered (e.g. while
-  # queued behind another release), so a stale push-triggered run bows out; the run for the
-  # newer commit releases everything this one would have.
-  check-head:
-    # Manual runs are limited to maintainers on main; the release job needs this one.
+  release:
+    # Manual runs are limited to maintainers on main.
     if: ${{ github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/main' && contains(fromJSON('["mykola-mokhnach", "jlipps", "eglitise", "KazuCocoa"]'), github.actor)) }}
     runs-on: ubuntu-latest
-    outputs:
-      stale: ${{ steps.head.outputs.stale }}
-    steps:
-      - name: Compare with the current head of main
-        id: head
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          stale=false
-          if [ "$EVENT_NAME" = "push" ]; then
-            head_sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
-            if [ "$head_sha" != "$GITHUB_SHA" ]; then
-              stale=true
-              echo "::notice::main moved to ${head_sha} since ${GITHUB_SHA}; skipping, the run for the newer commit will release"
-            fi
-          fi
-          echo "stale=${stale}" >> "$GITHUB_OUTPUT"
+    permissions:
+      contents: write # release commit, tags, GitHub releases and their APKs
+      id-token: write # OIDC for npm trusted publishing and provenance
 
-  release:
-    needs: check-head
-    if: ${{ needs.check-head.outputs.stale != 'true' }}
-    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Configure git user
         run: |
@@ -84,135 +56,90 @@ jobs:
         with:
           node-version: lts/*
 
-      - name: Run Lerna publish
-        id: run-lerna-publish
-        uses: ./.github/actions/lerna-release
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          dry_run: ${{ inputs.dry_run || false }}
-          recover_missing_only: ${{ inputs.recover_missing_only || false }}
-
-      # Runs on every non-dry run (not just after a publish) so a failed upload is retried by
-      # the next run, including recovery runs that find nothing missing on npm.
-      - name: Ensure settings APK is attached to its GitHub release
-        if: ${{ !(inputs.dry_run || false) }}
+      # Versions, tags, creates GitHub releases and publishes. Does nothing for commits that main has
+      # moved past: the run for the newer one releases them.
+      - name: Release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          apk_name=settings_apk-debug.apk
-          tag="io.appium.settings@$(jq -r .version packages/settings/package.json)"
+          # The checkout keeps no token, so git gets it from gh.
+          gh auth setup-git
+          npm run release ${{ inputs.dry_run && '-- --dry-run' || '' }}
 
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            echo "No GitHub release for ${tag}; nothing to attach the APK to"
-            exit 0
-          fi
-          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx "$apk_name"; then
-            echo "${tag} already has ${apk_name}"
-            exit 0
-          fi
-
-          # prepublishOnly leaves the APK behind after a publish; rebuild only if it's missing
-          if [ ! -f "packages/settings/apks/${apk_name}" ]; then
-            npm run build:apk --workspace io.appium.settings
-          fi
-          gh release upload "$tag" "packages/settings/apks/${apk_name}"
-
-      # Private package (not on npm): its APKs are attached to the GitHub release created by lerna.
-      # Runs on every non-dry run so a failed upload is retried by the next run.
-      - name: Ensure compose-playground APKs are attached to its GitHub release
-        if: ${{ !(inputs.dry_run || false) }}
+      # The APK and JitPack steps below are left to the newer commit's run if this one was superseded.
+      - name: Check whether this run is still current
+        id: head
+        if: ${{ !inputs.dry_run }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # '[][][]' when the release step did nothing
+          DONE: ${{ steps.release.outputs.versioned }}${{ steps.release.outputs.released }}${{ steps.release.outputs.published }}
         run: |
           set -euo pipefail
-          tag="compose-playground@$(jq -r .version packages/compose-playground/package.json)"
-
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            echo "No GitHub release for ${tag}; nothing to attach the APKs to"
-            exit 0
-          fi
-          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          if grep -qx ComposePlayground-debug.apk <<<"$assets" && grep -qx ComposePlayground-release.apk <<<"$assets"; then
-            echo "${tag} already has its APKs"
-            exit 0
+          remote="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$DONE" != '[][][]' ] || [ "$remote" = "$(git rev-parse HEAD)" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
           fi
 
-          (
-            cd packages/compose-playground
-            ./gradlew assembleDebug assembleRelease
-            cp app/build/outputs/apk/debug/app-debug.apk ComposePlayground-debug.apk
-            cp app/build/outputs/apk/release/app-release-unsigned.apk ComposePlayground-release.apk
-          )
-          gh release upload "$tag" --clobber \
-            packages/compose-playground/ComposePlayground-debug.apk \
-            packages/compose-playground/ComposePlayground-release.apk
-
-      # Private package (not on npm): its APKs are attached to the GitHub release created by lerna.
-      # Runs on every non-dry run so a failed upload is retried by the next run.
-      - name: Ensure android-apidemos APKs are attached to its GitHub release
-        if: ${{ !(inputs.dry_run || false) }}
+      # Releases lacking APKs declared in releaser.config.json, from this run or an earlier one.
+      - name: Find releases lacking APKs
+        id: plan
+        if: ${{ steps.head.outputs.current == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          tag="android-apidemos@$(jq -r .version packages/android-apidemos/package.json)"
+        run: npx --no appium-releaser plan --json
 
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            echo "No GitHub release for ${tag}; nothing to attach the APKs to"
-            exit 0
-          fi
-          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          if grep -qx ApiDemos-debug.apk <<<"$assets" && grep -qx ApiDemos-release.apk <<<"$assets"; then
-            echo "${tag} already has its APKs"
-            exit 0
+      # A failed build must not leave APKs behind: the upload still runs, and never replaces an asset.
+      # prepublishOnly leaves the APK behind after a publish; rebuild only if it's missing
+      - name: Build the settings APK
+        if: ${{ !cancelled() && fromJSON(steps.plan.outputs.assets || '{}')['io.appium.settings'] }}
+        run: |
+          if [ ! -f packages/settings/apks/settings_apk-debug.apk ]; then
+            npm run build:apk --workspace io.appium.settings || { rm -rf packages/settings/apks; exit 1; }
           fi
 
-          (
-            cd packages/android-apidemos
-            ./gradlew assembleDebug assembleRelease
-            cp app/build/outputs/apk/debug/app-debug.apk ApiDemos-debug.apk
-            cp app/build/outputs/apk/release/app-release-unsigned.apk ApiDemos-release.apk
-          )
-          gh release upload "$tag" --clobber \
-            packages/android-apidemos/ApiDemos-debug.apk \
-            packages/android-apidemos/ApiDemos-release.apk
-
-      # Replaces semantic-release's APK upload. prepublishOnly leaves the APKs behind after a
-      # publish; runs on every non-dry run so a failed upload is retried by the next run.
-      - name: Ensure uiautomator2-server APKs are attached to its GitHub release
-        if: ${{ !(inputs.dry_run || false) }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Likewise for the server APKs
+      - name: Build the uiautomator2-server APKs
+        if: ${{ !cancelled() && fromJSON(steps.plan.outputs.assets || '{}')['appium-uiautomator2-server'] }}
         run: |
-          set -euo pipefail
           version="$(jq -r .version packages/uiautomator2-server/package.json)"
-          tag="appium-uiautomator2-server@${version}"
-          server_apk="appium-uiautomator2-server-v${version}.apk"
-          test_apk=appium-uiautomator2-server-debug-androidTest.apk
-
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            echo "No GitHub release for ${tag}; nothing to attach the APKs to"
-            exit 0
-          fi
-          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          if grep -qx "$server_apk" <<<"$assets" && grep -qx "$test_apk" <<<"$assets"; then
-            echo "${tag} already has its APKs"
-            exit 0
+          apks=packages/uiautomator2-server/apks
+          if [ ! -f "$apks/appium-uiautomator2-server-v${version}.apk" ] || [ ! -f "$apks/appium-uiautomator2-server-debug-androidTest.apk" ]; then
+            npm run build --workspace appium-uiautomator2-server || { rm -rf "$apks"; exit 1; }
           fi
 
-          if [ ! -f "packages/uiautomator2-server/apks/${server_apk}" ] || [ ! -f "packages/uiautomator2-server/apks/${test_apk}" ]; then
-            npm run build --workspace appium-uiautomator2-server
-          fi
-          gh release upload "$tag" --clobber \
-            "packages/uiautomator2-server/apks/${server_apk}" \
-            "packages/uiautomator2-server/apks/${test_apk}"
+      - name: Build the compose-playground APKs
+        if: ${{ !cancelled() && fromJSON(steps.plan.outputs.assets || '{}')['compose-playground'] }}
+        working-directory: packages/compose-playground
+        run: |
+          trap 'rm -f ComposePlayground-*.apk' ERR
+          ./gradlew assembleDebug assembleRelease
+          cp app/build/outputs/apk/debug/app-debug.apk ComposePlayground-debug.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ComposePlayground-release.apk
 
-      # JitPack only sees plain vX.Y.Z tags (it rejects Lerna's name@X.Y.Z), so tag the xpath2-processor
+      - name: Build the android-apidemos APKs
+        if: ${{ !cancelled() && fromJSON(steps.plan.outputs.assets || '{}')['android-apidemos'] }}
+        working-directory: packages/android-apidemos
+        run: |
+          trap 'rm -f ApiDemos-*.apk' ERR
+          ./gradlew assembleDebug assembleRelease
+          cp app/build/outputs/apk/debug/app-debug.apk ApiDemos-debug.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ApiDemos-release.apk
+
+      # Also after a failed build, so that the others still get attached
+      - name: Upload the missing APKs
+        if: ${{ !cancelled() && (steps.plan.outputs.assets || '{}') != '{}' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx --no appium-releaser upload-assets
+
+      # JitPack only sees plain vX.Y.Z tags (it rejects name@X.Y.Z), so tag the xpath2-processor
       # version and request its artifacts so JitPack has built them before anything depends on them.
       # Runs on every non-dry run so a failed attempt is retried by the next run.
       - name: Ensure xpath2-processor is tagged for and built by JitPack
-        if: ${{ !(inputs.dry_run || false) }}
+        if: ${{ steps.head.outputs.current == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }} # to push the tag
         run: |
           set -euo pipefail
           version="$(jq -r .version packages/xpath2-processor/package.json)"
@@ -224,7 +151,7 @@ jobs:
 
           tag="v${version}"
           if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
-            # Reuse the tag if nothing outside lerna.json ignoreChanges (*.md, test/) differs from HEAD
+            # Reuse the tag if nothing outside releaser.config.json ignoreChanges (*.md, test/) differs from HEAD
             git fetch --no-tags --quiet origin "+refs/tags/${tag}:refs/tags/${tag}"
             if ! git diff --quiet "$tag" HEAD -- packages/xpath2-processor jitpack.yml \
               ':(exclude,glob)**/*.md' ':(exclude,glob)**/test/**'; then

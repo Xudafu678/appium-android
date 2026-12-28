@@ -51,7 +51,7 @@ The XPath 2.0 engine lives in the shared [`xpath2-processor`](../xpath2-processo
 
 ## Releases
 
-Versioned and published by Lerna together with the other monorepo packages (Conventional Commits). The version bump syncs `gradle.properties` (`versionName` / `versionCode`); `prepublishOnly` builds and signs the APKs, and the release workflow attaches them to the GitHub release.
+Versioned and published by `@appium/releaser` together with the other monorepo packages (Conventional Commits). The version bump syncs `gradle.properties` (`versionName` / `versionCode`); `prepublishOnly` builds and signs the APKs, and the release workflow attaches them to the GitHub release.
 
 ## Other Sections
 

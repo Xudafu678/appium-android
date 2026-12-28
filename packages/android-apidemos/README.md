@@ -28,4 +28,4 @@ https://github.com/appium/appium-android/releases/download/android-apidemos%40X.
 
 ## Releases
 
-Versioned by Lerna together with the other monorepo packages (Conventional Commits). The version bump syncs `package.json` and `app/build.gradle` (`versionName` / `versionCode`), and the release workflow attaches the APKs to the GitHub release. The package is private and not published to npm.
+Versioned by `@appium/releaser` together with the other monorepo packages (Conventional Commits). The version bump syncs `package.json` and `app/build.gradle` (`versionName` / `versionCode`), and the release workflow attaches the APKs to the GitHub release. The package is private and not published to npm.

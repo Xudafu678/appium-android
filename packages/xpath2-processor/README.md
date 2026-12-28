@@ -2,7 +2,7 @@
 
 The [PsychoPath XPath 2.0 processor](https://eclipse.googlesource.com/sourceediting/webtools.sourceediting.git) from Eclipse WTP, vendored once and shared by the Appium Android servers (`appium-uiautomator2-server`, and the Espresso server).
 
-This is a private monorepo package: it is not published to npm. It is versioned by Lerna with the other packages, and the Gradle artifacts are served by [JitPack](https://jitpack.io).
+This is a private monorepo package: it is not published to npm. It is versioned by `@appium/releaser` with the other packages, and the Gradle artifacts are served by [JitPack](https://jitpack.io).
 
 ## Coordinates
 

@@ -53,7 +53,7 @@ Each Compose screen sets `testTagsAsResourceId = true` on the root so `testTag` 
 ## CI and releases
 
 - **Compose Playground CI** — builds debug and release APKs and runs `connectedDebugAndroidTest` on an emulator for pull requests touching this package.
-- **Releases** — versioned by Lerna together with the other monorepo packages (Conventional Commits). The version bump syncs `package.json` and `app/build.gradle.kts` (`versionName` / `versionCode`), and the release workflow attaches `ComposePlayground-debug.apk` and `ComposePlayground-release.apk` to the `compose-playground@X.Y.Z` GitHub release. The package is private and not published to npm.
+- **Releases** — versioned by `@appium/releaser` together with the other monorepo packages (Conventional Commits). The version bump syncs `package.json` and `app/build.gradle.kts` (`versionName` / `versionCode`), and the release workflow attaches `ComposePlayground-debug.apk` and `ComposePlayground-release.apk` to the `compose-playground@X.Y.Z` GitHub release. The package is private and not published to npm.
 
 ## Compatibility
 
