@@ -431,6 +431,11 @@ public class ActionsTokenizer {
         return result;
     }
 
+    private static boolean isPauseOnlyTick(List<W3CItemModel> items, int tick) {
+        return items.stream().allMatch(item -> tick >= item.actions.size()
+                || ACTION_ITEM_TYPE_PAUSE.equals(item.actions.get(tick).type));
+    }
+
     private static long[] calculateTickStarts(final long[] tickDurations) {
         final long[] result = new long[tickDurations.length + 1];
         for (int i = 0; i < tickDurations.length; i++) {
@@ -778,6 +783,11 @@ public class ActionsTokenizer {
         final List<W3CItemModel> wheelActions = filterActionsByType(preprocessedItems, ACTION_TYPE_WHEEL);
         final List<W3CItemModel> pointerActions = filterActionsByType(preprocessedItems, ACTION_TYPE_POINTER);
         tickStarts = calculateTickStarts(calculateTickDurations(preprocessedItems));
+        for (int tick = 0; tick + 1 < tickStarts.length; tick++) {
+            if (tickStarts[tick + 1] > tickStarts[tick] && isPauseOnlyTick(preprocessedItems, tick)) {
+                tokenizedActions.pauseStarts.add(tickStarts[tick]);
+            }
+        }
 
         final List<W3CItemModel> emptyActions = filterActionsByType(preprocessedItems, ACTION_TYPE_NONE);
         for (final W3CItemModel emptyAction : emptyActions) {

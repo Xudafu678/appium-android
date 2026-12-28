@@ -54,6 +54,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -110,6 +111,31 @@ public class ActionsExecutorTests {
         String json = "[" + String.join(",", fingers) + "]";
         List<W3CItemModel> models = new Gson().fromJson(json, new TypeToken<List<W3CItemModel>>() { }.getType());
         return touches.perform(models);
+    }
+
+    @Test
+    public void pauseAlongsideAMoveDoesNotRestartTheClock() {
+        String json = "[" + finger("a", PAUSE, PAUSE) + "," + finger("b", move(10, 60)) + "]";
+        List<W3CItemModel> models = new Gson().fromJson(json, new TypeToken<List<W3CItemModel>>() { }.getType());
+        ActionTokens tokens = new ActionsTokenizer(touches).tokenize(new ActionsPreprocessor().preprocess(models));
+        assertEquals(java.util.Collections.singleton(60L), tokens.pauseStarts);
+    }
+
+    @Test
+    public void pauseStartsAfterThePreviousReleaseReturns() {
+        List<Long> times = new ArrayList<>();
+        CustomUiDevice device = CustomUiDevice.getInstance();
+        doAnswer(call -> {
+            if (times.size() == 1) {
+                Thread.sleep(40);
+            }
+            times.add(System.nanoTime());
+            return true;
+        }).when(device).injectInputEvent(any(MotionEvent.class));
+
+        assertTrue(perform(finger("a", move(10), DOWN, UP, PAUSE, DOWN, UP)));
+        assertEquals(4, times.size());
+        assertTrue(times.get(2) - times.get(1) >= 20_000_000L);
     }
 
     @Test

@@ -572,6 +572,11 @@ public class ActionsExecutor {
                 }
             }
 
+            // Start a standalone pause after the previous tick finishes injecting events.
+            // A pause concurrent with a move must not extend the move.
+            if (actionTokens.pauseStarts.contains(currentDeltaMs)) {
+                nextEventTimestampNs = System.nanoTime() + EVENT_INJECTION_DELAY_MS * NANOSECONDS_IN_MILLISECOND;
+            }
             sleepTillNextEvent(nextEventTimestampNs);
         }
         return true;
