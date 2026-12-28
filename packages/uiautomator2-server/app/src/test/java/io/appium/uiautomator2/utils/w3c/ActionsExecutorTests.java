@@ -326,10 +326,79 @@ public class ActionsExecutorTests {
     }
 
     @Test
+    public void mouseCancelUsesLastPositionAndClearsThePress() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouse("{\"type\":\"pointerCancel\"}")));
+        assertTrue(touches.release());
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_CANCEL 0@10"), events);
+    }
+
+    @Test
+    public void anotherMouseCannotReleaseTheHeldMouse() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouseSource("other", move(10), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10"), events);
+        assertTrue(perform(mouse(UP)));
+        assertEquals("ACTION_UP 0@10", events.get(1));
+    }
+
+    @Test
+    public void mouseDragIncludesInstantMove() {
+        assertTrue(perform(mouse(move(10), DOWN, move(40), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@40", "ACTION_UP 0@40"), events);
+    }
+
+    @Test
     public void unmatchedUpDoesNotInterruptAnInstantDrag() {
         String otherUp = "{\"type\":\"pointerUp\",\"button\":1}";
         assertTrue(perform(finger("a", move(10), DOWN, otherUp, move(30), UP, UP)));
         assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@30", "ACTION_UP 0@30"), events);
+    }
+
+    @Test
+    public void mouseCanDragAfterAnUnmatchedRelease() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouse("{\"type\":\"pointerUp\",\"button\":1}", move(30), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@30", "ACTION_UP 0@30"), events);
+    }
+
+    @Test
+    public void competingMouseCannotCancelAnExistingDrag() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouseSource("other", move(10), move(20, 60), UP)));
+        assertThrows(ActionsParseException.class, () -> perform(mouseSource("other", move(10), DOWN)));
+        assertTrue(perform(mouse(UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+    }
+
+    private static String mouseSource(String id, String... actions) {
+        return finger(id, actions).replace("touch", "mouse");
+    }
+
+    private static String mouse(String... actions) {
+        return mouseSource("m", actions);
+    }
+
+    @Test
+    public void aHeldMouseDragsAcrossRequestsAndCanHoverAfterRelease() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouse(move(20), move(40, 40))));
+        assertTrue(perform(mouse(move(50), UP)));
+        assertEquals("ACTION_DOWN 0@10", events.get(0));
+        assertEquals("ACTION_UP 0@50", events.get(events.size() - 1));
+        assertTrue(events.subList(1, events.size() - 1).stream().allMatch(e -> e.startsWith("ACTION_MOVE")));
+        events.clear();
+        assertTrue(perform(mouse(move(50), move(60, 60))));
+        assertEquals("ACTION_HOVER_ENTER 0@50", events.get(0));
+        assertEquals("ACTION_HOVER_EXIT 0@60", events.get(events.size() - 1));
+    }
+
+    @Test
+    public void aHeldMouseIsCancelledOnSessionTeardown() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        touches.cancelQuietly();
+        assertTrue(touches.release());
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_CANCEL 0@10"), events);
     }
 
     private static ActionsExecutor executorOfWheelItems(String items) {

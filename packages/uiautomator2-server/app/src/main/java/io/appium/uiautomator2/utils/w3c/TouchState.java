@@ -53,6 +53,7 @@ public class TouchState {
         }
     }
 
+    final MouseState mouse = new MouseState();
     private List<Finger> pressed = new ArrayList<>();
     private long downTime;
 
@@ -65,7 +66,7 @@ public class TouchState {
     }
 
     boolean hasPressedPointers() {
-        return !pressed.isEmpty();
+        return !pressed.isEmpty() || mouse.isPressed();
     }
 
     // A dialog may hide the receiving window from accessibility while it still
@@ -108,6 +109,11 @@ public class TouchState {
             positions.clear();
             windowId = null;
         }
+        try {
+            mouse.cancel();
+        } catch (RuntimeException e) {
+            Logger.warn("Could not cancel mouse: " + e.getMessage());
+        }
     }
 
     public synchronized boolean release() {
@@ -117,7 +123,7 @@ public class TouchState {
                     return false;
                 }
             }
-            return true;
+            return mouse.release();
         } finally {
             cancelQuietly();
         }
