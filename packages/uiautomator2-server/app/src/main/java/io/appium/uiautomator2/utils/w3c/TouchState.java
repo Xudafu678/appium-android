@@ -36,11 +36,13 @@ import io.appium.uiautomator2.utils.Logger;
 public class TouchState {
     private static class Finger {
         final String source;
+        final int button;
         final MotionEvent.PointerProperties properties = new MotionEvent.PointerProperties();
         final MotionEvent.PointerCoords coords;
 
-        Finger(String source, int id, MotionEvent.PointerCoords coords) {
+        Finger(String source, int id, int button, MotionEvent.PointerCoords coords) {
             this.source = source;
+            this.button = button;
             this.properties.id = id;
             this.properties.toolType = MotionEvent.TOOL_TYPE_FINGER;
             this.coords = coords;
@@ -162,7 +164,7 @@ public class TouchState {
                         moved = new ArrayList<>(pressed);
                     }
                     Finger finger = pressed.get(index);
-                    moved.set(index, new Finger(source, finger.properties.id, event.coordinates));
+                    moved.set(index, new Finger(source, finger.properties.id, finger.button, event.coordinates));
                 }
                 continue;
             }
@@ -174,12 +176,12 @@ public class TouchState {
             }
             switch (event.actionCode) {
                 case MotionEvent.ACTION_DOWN:
-                    if (index < 0 && !press(source, event.coordinates, metaState)) {
+                    if (index < 0 && !press(source, event, metaState)) {
                         return false;
                     }
                     break;
                 case MotionEvent.ACTION_UP:
-                    if (index >= 0 && !lift(index, metaState)) {
+                    if (index >= 0 && pressed.get(index).button == event.button && !lift(index, metaState)) {
                         return false;
                     }
                     break;
@@ -207,9 +209,9 @@ public class TouchState {
         return true;
     }
 
-    private boolean press(String source, MotionEvent.PointerCoords coords, int metaState) {
+    private boolean press(String source, MotionInputEventParams event, int metaState) {
         List<Finger> next = new ArrayList<>(pressed);
-        next.add(new Finger(source, nextId(), coords));
+        next.add(new Finger(source, nextId(), event.button, event.coordinates));
         if (pressed.isEmpty()) {
             windowId = null;
             downTime = SystemClock.uptimeMillis();

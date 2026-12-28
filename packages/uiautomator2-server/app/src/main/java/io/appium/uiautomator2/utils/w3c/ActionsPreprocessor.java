@@ -44,7 +44,7 @@ import static io.appium.uiautomator2.utils.w3c.ActionsConstants.WHEEL_ITEM_TYPES
 
 public class ActionsPreprocessor {
     private static List<W3CGestureModel> preprocessGestures(final String actionId,
-                                                            final String actionType, boolean isTouch,
+                                                            final String actionType, boolean isPen,
                                                             final List<W3CGestureModel> gestures) {
         final List<W3CGestureModel> processedItems = new ArrayList<>();
         boolean shouldSkipNextItem = false;
@@ -81,7 +81,7 @@ public class ActionsPreprocessor {
                         allowedItemTypes, actionType, gesture.type, actionId));
             }
 
-            if (!isTouch && gesture.type.equals(ACTION_ITEM_TYPE_POINTER_CANCEL)) {
+            if (isPen && gesture.type.equals(ACTION_ITEM_TYPE_POINTER_CANCEL)) {
                 shouldSkipNextItem = true;
                 continue;
             }
@@ -147,10 +147,9 @@ public class ActionsPreprocessor {
                 throw new ActionsParseException(String.format(
                         "'%s' action should contain at least one item", actionId));
             }
-            boolean isTouch = ACTION_TYPE_POINTER.equals(actionType) && (actionItem.parameters == null
-                    || actionItem.parameters.pointerType == null
-                    || ActionsConstants.POINTER_TYPE_TOUCH.equals(actionItem.parameters.pointerType));
-            actionItem.actions = preprocessGestures(actionId, actionType, isTouch, actionItem.actions);
+            boolean isPen = actionItem.parameters != null
+                    && ActionsConstants.POINTER_TYPE_PEN.equals(actionItem.parameters.pointerType);
+            actionItem.actions = preprocessGestures(actionId, actionType, isPen, actionItem.actions);
         }
         if (pointerTypes.size() > 1) {
             throw new ActionsParseException(String.format(

@@ -359,6 +359,52 @@ public class ActionsExecutorTests {
         assertEquals(timeout, config.getWaitForIdleTimeout());
     }
 
+    @Test
+    public void onlyThePressedButtonCanReleaseATouch() {
+        assertTrue(perform(finger("a", move(10), DOWN)));
+        assertTrue(perform(finger("a", "{\"type\":\"pointerUp\",\"button\":1}", move(20))));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@20"), events);
+        assertTrue(perform(finger("a", UP)));
+        assertEquals("ACTION_UP 0@20", events.get(2));
+    }
+
+    @Test
+    public void mouseCancelUsesLastPositionAndClearsThePress() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouse("{\"type\":\"pointerCancel\"}")));
+        assertTrue(touches.release());
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_CANCEL 0@10"), events);
+    }
+
+    @Test
+    public void anotherMouseCannotReleaseTheHeldMouse() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(finger("other", move(10), UP).replace("touch", "mouse")));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10"), events);
+        assertTrue(perform(mouse(UP)));
+        assertEquals("ACTION_UP 0@10", events.get(1));
+    }
+
+    @Test
+    public void mouseDragIncludesInstantMove() {
+        assertTrue(perform(mouse(move(10), DOWN, move(40), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@40", "ACTION_UP 0@40"), events);
+    }
+
+    @Test
+    public void unmatchedUpDoesNotInterruptAnInstantDrag() {
+        String otherUp = "{\"type\":\"pointerUp\",\"button\":1}";
+        assertTrue(perform(finger("a", move(10), DOWN, otherUp, move(30), UP, UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@30", "ACTION_UP 0@30"), events);
+    }
+
+    @Test
+    public void mouseCanDragAfterAnUnmatchedRelease() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouse("{\"type\":\"pointerUp\",\"button\":1}", move(30), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@30", "ACTION_UP 0@30"), events);
+    }
+
     private static String mouse(String... actions) {
         return finger("m", actions).replace("touch", "mouse");
     }

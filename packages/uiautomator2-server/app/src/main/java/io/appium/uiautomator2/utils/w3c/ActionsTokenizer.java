@@ -600,8 +600,11 @@ public class ActionsTokenizer {
                 }
                 break;
                 case ActionsConstants.ACTION_ITEM_TYPE_POINTER_CANCEL: {
+                    if (isToolTypeMouse && !isPointerDown) {
+                        break;
+                    }
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
-                            MotionEvent.ACTION_CANCEL, new MotionEvent.PointerCoords(), 0, props, actionItemIdx));
+                            MotionEvent.ACTION_CANCEL, position == null ? new MotionEvent.PointerCoords() : position, 0, props, actionItemIdx));
                     isPointerDown = false;
                     recentDownDelta = -1;
                     break;
@@ -631,24 +634,17 @@ public class ActionsTokenizer {
                 }
                 break;
                 case ACTION_ITEM_TYPE_POINTER_UP: {
-                    // Due to issue #470, removed restriction to demand PointerDown before PointerUp
-
-                    if (recentUpDelta == timeDelta) {
-                        throw new ActionsParseException(
-                            String.format(
-                                "You cannot perform two or more '%s' actions without a pause between them at " +
-                                        "%sms in '%s' chain", gesture.type, timeDelta, actionId
-                            )
-                        );
-                    }
-
-                    recentButton = extractButton(gesture, props.toolType);
-                    if (touch && position == null) {
-                        // An unpressed source has nothing to release.
-                        break;
+                    int button = extractButton(gesture, props.toolType);
+                    if (touch || isToolTypeMouse) {
+                        // For a touch held across requests, dispatch checks the active finger's button.
+                        if (isPointerDown ? button != recentButton : !continuingTouch) {
+                            break;
+                        }
+                    } else if (recentUpDelta == timeDelta) {
+                        throw new ActionsParseException("Duplicate stylus release in '" + actionId + "'");
                     }
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta, MotionEvent.ACTION_UP,
-                            requirePosition(actionId, position), recentButton, props, actionItemIdx));
+                            requirePosition(actionId, position), button, props, actionItemIdx));
                     isPointerDown = false;
                     recentButton = 0;
                     chainEntryPointDelta = timeDelta;
@@ -677,7 +673,7 @@ public class ActionsTokenizer {
                         tokenizedActions.positions.put(actionId, position);
                     }
                     if (duration < EVENT_INJECTION_DELAY_MS) {
-                        if (continuingTouch || ((touch || heldMouse != null) && isPointerDown)) {
+                        if (continuingTouch || ((touch || isToolTypeMouse) && isPointerDown)) {
                             recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
                                     MotionEvent.ACTION_MOVE, endCoordinates,
                                     recentButton, props, actionItemIdx));

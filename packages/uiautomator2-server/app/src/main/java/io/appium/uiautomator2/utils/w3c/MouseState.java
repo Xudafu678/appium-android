@@ -54,7 +54,7 @@ final class MouseState {
         if (action == MotionEvent.ACTION_DOWN || (isPressed() && action == MotionEvent.ACTION_MOVE)) {
             source = id;
             last = event;
-        } else if (action == MotionEvent.ACTION_UP) {
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             clear();
         }
         return true;
