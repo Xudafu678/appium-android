@@ -573,8 +573,9 @@ public class ActionsTokenizer {
         assertPointersCount(props.toolType, pointerIndex);
         tokenizedActions.pointerSources.add(actionId);
 
-        final boolean isToolTypeMouse = props.toolType == MotionEvent.TOOL_TYPE_MOUSE;
-        MotionInputEventParams heldMouse = isToolTypeMouse ? touches.mouse.pressedBy(actionId) : null;
+        final boolean mouse = props.toolType == MotionEvent.TOOL_TYPE_MOUSE;
+        MotionInputEventParams heldMouse = mouse ? touches.mouse.pressedBy(actionId) : null;
+        final boolean otherMouseHeld = mouse && heldMouse == null && touches.mouse.isPressed();
         long timeDelta = 0;
         long chainEntryPointDelta = 0;
         long recentUpDelta = -1;
@@ -600,16 +601,19 @@ public class ActionsTokenizer {
                 }
                 break;
                 case ActionsConstants.ACTION_ITEM_TYPE_POINTER_CANCEL: {
-                    if (isToolTypeMouse && !isPointerDown) {
+                    if (!isPointerDown && !continuingTouch) {
                         break;
                     }
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
-                            MotionEvent.ACTION_CANCEL, position == null ? new MotionEvent.PointerCoords() : position, 0, props, actionItemIdx));
+                            MotionEvent.ACTION_CANCEL, requirePosition(actionId, position), 0, props, actionItemIdx));
                     isPointerDown = false;
                     recentDownDelta = -1;
                     break;
                 }
                 case ACTION_ITEM_TYPE_POINTER_DOWN: {
+                    if (otherMouseHeld) {
+                        throw new ActionsParseException("Another mouse is already pressed");
+                    }
                     if (isPointerDown || recentDownDelta == timeDelta) {
                         throw new ActionsParseException(
                             String.format(
@@ -635,9 +639,12 @@ public class ActionsTokenizer {
                 break;
                 case ACTION_ITEM_TYPE_POINTER_UP: {
                     int button = extractButton(gesture, props.toolType);
-                    if (touch || isToolTypeMouse) {
+                    if (touch || mouse) {
                         // For a touch held across requests, dispatch checks the active finger's button.
-                        if (isPointerDown ? button != recentButton : !continuingTouch) {
+                        if (!isPointerDown && !continuingTouch) {
+                            break;
+                        }
+                        if (isPointerDown && button != recentButton) {
                             break;
                         }
                     } else if (recentUpDelta == timeDelta) {
@@ -672,8 +679,14 @@ public class ActionsTokenizer {
                     if (touch) {
                         tokenizedActions.positions.put(actionId, position);
                     }
+                    // Android has one mouse stream. Hovering must not cancel another source's drag.
+                    if (otherMouseHeld) {
+                        timeDelta += duration;
+                        recordEventParams(timeDelta, null);
+                        break;
+                    }
                     if (duration < EVENT_INJECTION_DELAY_MS) {
-                        if (continuingTouch || ((touch || isToolTypeMouse) && isPointerDown)) {
+                        if (continuingTouch || ((touch || mouse) && isPointerDown)) {
                             recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
                                     MotionEvent.ACTION_MOVE, endCoordinates,
                                     recentButton, props, actionItemIdx));
@@ -686,7 +699,7 @@ public class ActionsTokenizer {
                         recordEventParams(timeDelta, null);
                         break;
                     }
-                    int actionCode = !isPointerDown && isToolTypeMouse
+                    int actionCode = !isPointerDown && mouse
                             ? MotionEvent.ACTION_HOVER_MOVE
                             : MotionEvent.ACTION_MOVE;
                     final MotionEvent.PointerCoords startCoordinates = new MotionEvent.PointerCoords(previous);

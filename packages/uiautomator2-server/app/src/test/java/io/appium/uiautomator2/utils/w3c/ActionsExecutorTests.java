@@ -379,7 +379,7 @@ public class ActionsExecutorTests {
     @Test
     public void anotherMouseCannotReleaseTheHeldMouse() {
         assertTrue(perform(mouse(move(10), DOWN)));
-        assertTrue(perform(finger("other", move(10), UP).replace("touch", "mouse")));
+        assertTrue(perform(mouseSource("other", move(10), UP)));
         assertEquals(Arrays.asList("ACTION_DOWN 0@10"), events);
         assertTrue(perform(mouse(UP)));
         assertEquals("ACTION_UP 0@10", events.get(1));
@@ -405,8 +405,21 @@ public class ActionsExecutorTests {
         assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@30", "ACTION_UP 0@30"), events);
     }
 
+    @Test
+    public void competingMouseCannotCancelAnExistingDrag() {
+        assertTrue(perform(mouse(move(10), DOWN)));
+        assertTrue(perform(mouseSource("other", move(10), move(20, 60), UP)));
+        assertThrows(ActionsParseException.class, () -> perform(mouseSource("other", move(10), DOWN)));
+        assertTrue(perform(mouse(UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+    }
+
+    private static String mouseSource(String id, String... actions) {
+        return finger(id, actions).replace("touch", "mouse");
+    }
+
     private static String mouse(String... actions) {
-        return finger("m", actions).replace("touch", "mouse");
+        return mouseSource("m", actions);
     }
 
     @Test
