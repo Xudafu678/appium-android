@@ -79,7 +79,11 @@ public class ActionsExecutor {
     private final TouchState touches;
 
     public ActionsExecutor(ActionTokens actionTokens) {
-        this.touches = new TouchState();
+        this(actionTokens, new TouchState());
+    }
+
+    ActionsExecutor(ActionTokens actionTokens, TouchState touches) {
+        this.touches = touches;
         this.actionTokens = actionTokens;
         this.keyCharacterMap = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
     }
@@ -512,9 +516,15 @@ public class ActionsExecutor {
 
     public boolean execute() {
         verifyViewportWheelTargets();
+        if (actionTokens.restartsHeldTouch) {
+            touches.checkWindow();
+        }
         boolean success = false;
         try {
             success = dispatch();
+            if (success) {
+                touches.finish(actionTokens);
+            }
             return success;
         } finally {
             if (!success) {

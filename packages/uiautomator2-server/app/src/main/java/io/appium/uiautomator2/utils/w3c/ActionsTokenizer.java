@@ -65,8 +65,17 @@ import static io.appium.uiautomator2.utils.w3c.ActionsConstants.POINTER_TYPE_TOU
 public class ActionsTokenizer {
     // Each 20ms of a scroll is tokenized separately, so keep the number of steps reasonable
     private static final long MAX_WHEEL_SCROLL_DURATION_MS = 60_000;
+    private final TouchState touches;
     private ActionTokens tokenizedActions;
     private long[] tickStarts;
+
+    public ActionsTokenizer() {
+        this(new TouchState());
+    }
+
+    ActionsTokenizer(TouchState touches) {
+        this.touches = touches;
+    }
 
     private long alignToTick(long timeDelta, int tickIdx) {
         return Math.max(timeDelta, tickStarts[tickIdx]);
@@ -561,6 +570,7 @@ public class ActionsTokenizer {
 
         final boolean touch = props.toolType == MotionEvent.TOOL_TYPE_FINGER;
         final boolean mouse = props.toolType == MotionEvent.TOOL_TYPE_MOUSE;
+        final boolean continuingTouch = touch && touches.isPressed(actionId);
         long timeDelta = 0;
         long chainEntryPointDelta = 0;
         long recentUpDelta = -1;
@@ -570,7 +580,11 @@ public class ActionsTokenizer {
         int recentButton = 0;
         final List<W3CGestureModel> gestures = item.actions;
         MotionEvent.PointerCoords position = null;
+        if (touch) {
+            position = touches.coordinates(actionId);
+        }
         for (int actionItemIdx = 0; actionItemIdx < gestures.size(); actionItemIdx++) {
+            final boolean hasPress = isPointerDown || continuingTouch;
             final W3CGestureModel gesture = gestures.get(actionItemIdx);
             timeDelta = alignToTick(timeDelta, actionItemIdx);
             switch (gesture.type) {
@@ -580,7 +594,7 @@ public class ActionsTokenizer {
                 }
                 break;
                 case ActionsConstants.ACTION_ITEM_TYPE_POINTER_CANCEL: {
-                    if (!isPointerDown) {
+                    if (!hasPress) {
                         break;
                     }
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
@@ -599,6 +613,9 @@ public class ActionsTokenizer {
                         );
                     }
 
+                    if (continuingTouch && recentUpDelta < 0) {
+                        tokenizedActions.restartsHeldTouch = true;
+                    }
                     chainEntryPointDelta = timeDelta;
                     recentButton = extractButton(gesture, props.toolType);
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta, MotionEvent.ACTION_DOWN,
@@ -613,10 +630,11 @@ public class ActionsTokenizer {
                 case ACTION_ITEM_TYPE_POINTER_UP: {
                     int button = extractButton(gesture, props.toolType);
                     if (touch) {
-                        if (!isPointerDown) {
+                        // For a touch held across requests, dispatch checks the active finger's button.
+                        if (!hasPress) {
                             break;
                         }
-                        if (button != recentButton) {
+                        if (isPointerDown && button != recentButton) {
                             break;
                         }
                     } else if (recentUpDelta == timeDelta) {
@@ -638,14 +656,18 @@ public class ActionsTokenizer {
                     final MotionEvent.PointerCoords previous = position;
                     final MotionEvent.PointerCoords endCoordinates = prepareMoveTarget(actionId, gesture, previous);
                     position = endCoordinates;
+                    if (touch) {
+                        tokenizedActions.positions.put(actionId, position);
+                    }
                     if (duration < EVENT_INJECTION_DELAY_MS) {
-                        if (touch && isPointerDown) {
+                        if (touch && hasPress) {
                             recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
                                     MotionEvent.ACTION_MOVE, endCoordinates,
                                     recentButton, props, actionItemIdx));
                         }
                         break;
                     }
+                    // The start position may come from a move-only request.
                     if (previous == null) {
                         timeDelta += duration;
                         recordEventParams(timeDelta, null);
@@ -656,6 +678,7 @@ public class ActionsTokenizer {
                             : MotionEvent.ACTION_MOVE;
                     final MotionEvent.PointerCoords startCoordinates = new MotionEvent.PointerCoords(previous);
                     // The target action supplies the contact properties for every sample.
+                    // Never mutate the previous request's stored position before injection succeeds.
                     if (touch) {
                         startCoordinates.pressure = endCoordinates.pressure;
                         startCoordinates.size = endCoordinates.size;

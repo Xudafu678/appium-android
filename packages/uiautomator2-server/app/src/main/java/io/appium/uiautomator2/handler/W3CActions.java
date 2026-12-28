@@ -18,25 +18,16 @@ package io.appium.uiautomator2.handler;
 
 import android.view.KeyEvent;
 
-import java.util.List;
-
 import io.appium.uiautomator2.common.exceptions.InvalidElementStateException;
 import io.appium.uiautomator2.handler.request.SafeRequestHandler;
 import io.appium.uiautomator2.http.AppiumResponse;
 import io.appium.uiautomator2.http.IHttpRequest;
+import io.appium.uiautomator2.model.AppiumUIA2Driver;
 import io.appium.uiautomator2.model.api.actions.W3CActionsModel;
-import io.appium.uiautomator2.model.api.actions.W3CItemModel;
-import io.appium.uiautomator2.utils.w3c.ActionTokens;
-import io.appium.uiautomator2.utils.w3c.ActionsExecutor;
-import io.appium.uiautomator2.utils.w3c.ActionsPreprocessor;
-import io.appium.uiautomator2.utils.w3c.ActionsTokenizer;
 
 import static io.appium.uiautomator2.utils.ModelUtils.toModel;
 
 public class W3CActions extends SafeRequestHandler {
-    private static final ActionsPreprocessor actionsPreprocessor = new ActionsPreprocessor();
-    private static final ActionsTokenizer actionsTokenizer = new ActionsTokenizer();
-
     public W3CActions(String mappedUri) {
         super(mappedUri);
     }
@@ -77,11 +68,8 @@ public class W3CActions extends SafeRequestHandler {
      */
     @Override
     protected AppiumResponse safeHandle(IHttpRequest request) {
-        final List<W3CItemModel> actions = actionsPreprocessor.preprocess(
-                toModel(request, W3CActionsModel.class).actions
-        );
-        final ActionTokens actionTokens = actionsTokenizer.tokenize(actions);
-        if (new ActionsExecutor(actionTokens).execute()) {
+        if (AppiumUIA2Driver.getInstance().getSessionOrThrow().getTouchState()
+                .perform(toModel(request, W3CActionsModel.class).actions)) {
             return new AppiumResponse(getSessionId(request));
         }
         throw new InvalidElementStateException(

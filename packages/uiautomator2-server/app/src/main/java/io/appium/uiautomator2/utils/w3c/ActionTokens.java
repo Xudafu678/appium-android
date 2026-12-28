@@ -17,13 +17,18 @@
 package io.appium.uiautomator2.utils.w3c;
 
 import android.util.LongSparseArray;
+import android.view.MotionEvent;
 
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class ActionTokens {
+    boolean restartsHeldTouch;
+    final Map<String, MotionEvent.PointerCoords> positions = new HashMap<>();
     final List<String> pointerSources = new ArrayList<>();
     private final LongSparseArray<List<InputEventParams>> tokenizedActions = new LongSparseArray<>();
 

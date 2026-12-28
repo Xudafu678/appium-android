@@ -19,15 +19,21 @@ package io.appium.uiautomator2.utils.w3c;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityWindowInfo;
 
+import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
+import io.appium.uiautomator2.model.api.actions.W3CItemModel;
+import io.appium.uiautomator2.utils.AXWindowHelpers;
 import io.appium.uiautomator2.utils.Logger;
 
-/** Active contacts in one W3C action sequence. */
-final class TouchState {
+/** Session pointer state shared across POST /actions calls. */
+public class TouchState {
     private static class Finger {
         final String source;
         final int button;
@@ -50,7 +56,47 @@ final class TouchState {
     private List<Finger> pressed = new ArrayList<>();
     private long downTime;
 
-    void cancelQuietly() {
+    private final Map<String, MotionEvent.PointerCoords> positions = new HashMap<>();
+    private Integer windowId;
+
+    public synchronized boolean perform(List<W3CItemModel> actions) {
+        ActionTokens tokens = new ActionsTokenizer(this).tokenize(new ActionsPreprocessor().preprocess(actions));
+        return new ActionsExecutor(tokens, this).execute();
+    }
+
+    boolean hasPressedPointers() {
+        return !pressed.isEmpty();
+    }
+
+    // A dialog may hide the receiving window from accessibility while it still
+    // owns the gesture. Only check for a lost window when starting a new press.
+    void checkWindow() {
+        if (pressed.isEmpty() || windowId == null) {
+            return;
+        }
+        try {
+            List<AccessibilityWindowInfo> windows = AXWindowHelpers.getWindows();
+            if (!windows.isEmpty() && windows.stream().noneMatch(window -> window.getId() == windowId)) {
+                cancelQuietly();
+            }
+        } catch (RuntimeException e) {
+            Logger.debug("Could not check touch window: " + e.getMessage());
+        }
+    }
+
+    void finish(ActionTokens tokens) {
+        positions.putAll(tokens.positions);
+        if (!pressed.isEmpty() && windowId == null) {
+            try {
+                windowId = AXWindowHelpers.getWindows().stream().filter(AccessibilityWindowInfo::isActive)
+                        .map(AccessibilityWindowInfo::getId).findFirst().orElse(null);
+            } catch (RuntimeException e) {
+                Logger.debug("Could not identify touch window: " + e.getMessage());
+            }
+        }
+    }
+
+    public synchronized void cancelQuietly() {
         try {
             if (!pressed.isEmpty() && !inject(MotionEvent.ACTION_CANCEL, pressed, 0, false)) {
                 Logger.warn("Could not cancel W3C touches");
@@ -59,7 +105,32 @@ final class TouchState {
             Logger.warn("Could not cancel W3C touches: " + e.getMessage());
         } finally {
             pressed.clear();
+            positions.clear();
+            windowId = null;
         }
+    }
+
+    public synchronized boolean release() {
+        try {
+            while (!pressed.isEmpty()) {
+                if (!lift(pressed.size() - 1, 0)) {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            cancelQuietly();
+        }
+    }
+
+    @Nullable
+    MotionEvent.PointerCoords coordinates(String source) {
+        int index = indexOf(source);
+        return index < 0 ? positions.get(source) : pressed.get(index).coords;
+    }
+
+    boolean isPressed(String source) {
+        return indexOf(source) >= 0;
     }
 
     private int indexOf(String source) {
@@ -139,6 +210,7 @@ final class TouchState {
         List<Finger> next = new ArrayList<>(pressed);
         next.add(new Finger(source, nextId(), event.button, event.coordinates));
         if (pressed.isEmpty()) {
+            windowId = null;
             downTime = SystemClock.uptimeMillis();
         }
         int action = pressed.isEmpty() ? MotionEvent.ACTION_DOWN
