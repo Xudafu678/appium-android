@@ -47,6 +47,10 @@ public class TouchState {
             this.properties.toolType = MotionEvent.TOOL_TYPE_FINGER;
             this.coords = coords;
         }
+
+        Finger at(MotionEvent.PointerCoords position) {
+            return new Finger(source, properties.id, button, position);
+        }
     }
 
     final MouseState mouse = new MouseState();
@@ -163,8 +167,7 @@ public class TouchState {
                     if (moved == null) {
                         moved = new ArrayList<>(pressed);
                     }
-                    Finger finger = pressed.get(index);
-                    moved.set(index, new Finger(source, finger.properties.id, finger.button, event.coordinates));
+                    moved.set(index, pressed.get(index).at(event.coordinates));
                 }
                 continue;
             }

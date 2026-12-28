@@ -573,8 +573,11 @@ public class ActionsTokenizer {
         assertPointersCount(props.toolType, pointerIndex);
         tokenizedActions.pointerSources.add(actionId);
 
+        final boolean touch = props.toolType == MotionEvent.TOOL_TYPE_FINGER;
         final boolean mouse = props.toolType == MotionEvent.TOOL_TYPE_MOUSE;
-        MotionInputEventParams heldMouse = mouse ? touches.mouse.pressedBy(actionId) : null;
+        final boolean tracksPress = touch || mouse;
+        final MotionInputEventParams heldMouse = mouse ? touches.mouse.pressedBy(actionId) : null;
+        final boolean continuingTouch = touch && touches.isPressed(actionId);
         final boolean otherMouseHeld = mouse && heldMouse == null && touches.mouse.isPressed();
         long timeDelta = 0;
         long chainEntryPointDelta = 0;
@@ -584,14 +587,13 @@ public class ActionsTokenizer {
         boolean isHovering = false;
         int recentButton = heldMouse == null ? 0 : heldMouse.button;
         final List<W3CGestureModel> gestures = item.actions;
-        final boolean touch = props.toolType == MotionEvent.TOOL_TYPE_FINGER;
-        final boolean continuingTouch = touch && touches.isPressed(actionId);
         MotionEvent.PointerCoords position = touch ? touches.coordinates(actionId) : null;
         if (heldMouse != null) {
             position = heldMouse.coordinates;
         }
         boolean deferred = false;
         for (int actionItemIdx = 0; actionItemIdx < gestures.size(); actionItemIdx++) {
+            final boolean hasPress = isPointerDown || continuingTouch;
             final W3CGestureModel gesture = gestures.get(actionItemIdx);
             timeDelta = alignToTick(timeDelta, actionItemIdx);
             switch (gesture.type) {
@@ -601,7 +603,7 @@ public class ActionsTokenizer {
                 }
                 break;
                 case ActionsConstants.ACTION_ITEM_TYPE_POINTER_CANCEL: {
-                    if (!isPointerDown && !continuingTouch) {
+                    if (!hasPress) {
                         break;
                     }
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
@@ -639,9 +641,9 @@ public class ActionsTokenizer {
                 break;
                 case ACTION_ITEM_TYPE_POINTER_UP: {
                     int button = extractButton(gesture, props.toolType);
-                    if (touch || mouse) {
+                    if (tracksPress) {
                         // For a touch held across requests, dispatch checks the active finger's button.
-                        if (!isPointerDown && !continuingTouch) {
+                        if (!hasPress) {
                             break;
                         }
                         if (isPointerDown && button != recentButton) {
@@ -686,7 +688,7 @@ public class ActionsTokenizer {
                         break;
                     }
                     if (duration < EVENT_INJECTION_DELAY_MS) {
-                        if (continuingTouch || ((touch || mouse) && isPointerDown)) {
+                        if (tracksPress && hasPress) {
                             recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta,
                                     MotionEvent.ACTION_MOVE, endCoordinates,
                                     recentButton, props, actionItemIdx));

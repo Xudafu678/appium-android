@@ -86,7 +86,8 @@ final class MouseState {
 
     private boolean inject(int action, MotionInputEventParams event, int metaState, boolean sync) {
         long now = SystemClock.uptimeMillis();
-        int buttons = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ? 0 : event.button;
+        boolean released = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        int buttons = released ? 0 : event.button;
         MotionEvent motion = MotionEvent.obtain(downTime == 0 ? now : downTime, now, action, 1,
                 new MotionEvent.PointerProperties[]{event.properties},
                 new MotionEvent.PointerCoords[]{event.coordinates},
