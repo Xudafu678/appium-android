@@ -134,6 +134,9 @@ public class ActionsPreprocessor {
                             "%s parameter is only supported for action type '%s' in '%s' action",
                             PARAMETERS_KEY_POINTER_TYPE, ACTION_TYPE_POINTER, actionId));
                 }
+            } else if (ACTION_TYPE_POINTER.equals(actionType)) {
+                // Match the tokenizer's default before validating the whole pointer group.
+                pointerTypes.add(ActionsConstants.POINTER_TYPE_TOUCH);
             }
 
             if (actionItem.actions == null) {
