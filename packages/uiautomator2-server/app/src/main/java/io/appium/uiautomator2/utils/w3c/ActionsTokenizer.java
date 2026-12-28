@@ -590,6 +590,10 @@ public class ActionsTokenizer {
                     break;
                 }
                 case ACTION_ITEM_TYPE_POINTER_DOWN: {
+                    int button = extractButton(gesture, props.toolType);
+                    if (touch && isPointerDown && button == recentButton) {
+                        break;
+                    }
                     if (isPointerDown || recentDownDelta == timeDelta) {
                         throw new ActionsParseException(
                             String.format(
@@ -600,7 +604,7 @@ public class ActionsTokenizer {
                     }
 
                     chainEntryPointDelta = timeDelta;
-                    recentButton = extractButton(gesture, props.toolType);
+                    recentButton = button;
                     recordEventParams(timeDelta, new MotionInputEventParams(chainEntryPointDelta, MotionEvent.ACTION_DOWN,
                             requirePosition(actionId, position), recentButton, props, actionItemIdx));
                     if (touch) {

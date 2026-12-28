@@ -103,6 +103,20 @@ public class ActionsExecutorTests {
     }
 
     @Test
+    public void repeatedDownDoesNotInterruptTheOriginalContact() {
+        assertTrue(perform(finger("a", move(10), DOWN, DOWN, move(20), UP)));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_MOVE 0@20", "ACTION_UP 0@20"), events);
+    }
+
+    @Test
+    public void defaultTouchCannotShareATickWithAMouse() {
+        String mouse = finger("m", move(10), DOWN).replace("touch", "mouse");
+        String implicitTouch = finger("a", move(20), DOWN).replace("\"pointerType\":\"touch\"", "");
+        assertThrows(ActionsParseException.class, () -> perform(mouse, implicitTouch));
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
     public void simultaneousTapsWithoutPausesKeepBothFingersDown() {
         assertTrue(perform(finger("a", move(10), DOWN, UP), finger("b", move(20), DOWN, UP)));
         assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_POINTER_DOWN(1) 0@10 1@20",

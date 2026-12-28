@@ -732,13 +732,13 @@ public class W3CActionsTokenizationTests {
     }
 
     @Test(expected = ActionsParseException.class)
-    public void verifyChainCompilationFailsIfTwoOrMoreDownActionsExistAtTheSameTime() {
+    public void rejectSimultaneousDifferentButtonsOnOneFinger() {
         final String actionJson = "[ {" +
                 "\"type\": \"pointer\"," +
                 "\"id\": \"mouse1\"," +
                 "\"actions\": [" +
-                "{\"type\": \"pointerMove\", \"duration\": 0, \"y\": 100}," +
-                "{\"type\": \"pointerDown\", \"button\": 1}," +
+                "{\"type\": \"pointerMove\", \"duration\": 0, \"x\": 100, \"y\": 100}," +
+                "{\"type\": \"pointerDown\", \"button\": 0}," +
                 "{\"type\": \"pointerDown\", \"button\": 1}," +
                 "{\"type\": \"pointerUp\", \"button\": 1}]" +
                 "} ]";
