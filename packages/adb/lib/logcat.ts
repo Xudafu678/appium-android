@@ -54,90 +54,47 @@ export class Logcat extends EventEmitter {
     this.startupResolver = null;
   }
 
+  /**
+   * Starts capturing `adb logcat` output. Resolves once the first log line arrives,
+   * the startup timeout elapses, or {@link stopCapture} is called (in which case
+   * `startCapture` resolves cleanly even if `logcat` was not yet spawned).
+   */
   async startCapture(opts: StartCaptureOptions = {}): Promise<void> {
-    let started = false;
-    let startupTimer: NodeJS.Timeout | undefined;
-    return await new Promise<void>((_resolve, _reject) => {
-      const cleanup = () => {
-        if (startupTimer !== undefined) {
-          clearTimeout(startupTimer);
-          startupTimer = undefined;
-        }
-        if (this.startupResolver === resolve) {
-          this.startupResolver = null;
-        }
-      };
-      const resolve = () => {
-        if (started) {
-          return;
-        }
-        started = true;
-        cleanup();
-        _resolve();
-      };
-      const reject = (err: unknown) => {
-        if (started) {
-          return;
-        }
-        started = true;
-        cleanup();
-        _reject(err);
-      };
-      this.startupResolver = resolve;
+    const state = this.createStartupState();
+    this.startupResolver = state.resolve;
+
+    return await new Promise<void>((resolve, reject) => {
+      state.bind(resolve, reject);
 
       void (async () => {
         try {
           if (this.clearLogs) {
             await this.clear();
           }
-          if (started) {
+          if (state.isSettled()) {
             return;
           }
 
-          const {format = DEFAULT_FORMAT, filterSpecs = []} = opts;
-          const cmd = [
-            ...this.adb.defaultArgs,
-            'logcat',
-            '-v',
-            requireFormat(format),
-            ...formatFilterSpecs(filterSpecs),
-          ];
-          log.debug(`Starting logs capture with command: ${util.quote([this.adb.path, ...cmd])}`);
-          this.proc = new SubProcess(this.adb.path, cmd);
-          this.proc.on('exit', (code, signal) => {
-            log.error(`Logcat terminated with code ${code}, signal ${signal}`);
-            this.proc = null;
-            if (!started) {
-              log.warn('Logcat not started. Continuing');
-              resolve();
-            }
-          });
-          this.proc.on('line-stderr', (line) => {
-            if (!started && EXECVP_ERR_PATTERN.test(line)) {
-              log.error('Logcat process failed to start');
-              return reject(new Error(`Logcat process failed to start. stderr: ${line}`));
-            }
-            this.outputHandler(line, 'STDERR: ');
-            resolve();
-          });
-          this.proc.on('line-stdout', (line) => {
-            this.outputHandler(line);
-            resolve();
-          });
-          await this.proc.start(0);
-          if (!started) {
+          await this.spawnLogcatProcess(opts, state);
+          if (!state.isSettled()) {
             // resolve after a timeout, even if no output was recorded
-            startupTimer = setTimeout(resolve, LOGCAT_PROC_STARTUP_TIMEOUT);
+            state.armTimeout(LOGCAT_PROC_STARTUP_TIMEOUT);
           }
         } catch (e) {
-          reject(e);
+          state.reject(e);
         }
       })();
     });
   }
 
+  /**
+   * Stops the active `adb logcat` process and settles any pending {@link startCapture}
+   * call without waiting for the startup timeout.
+   */
   async stopCapture(): Promise<void> {
     log.debug('Stopping logcat capture');
+    const pendingResolver = this.startupResolver;
+    this.startupResolver = null;
     try {
       if (!this.proc?.isRunning) {
         log.debug('Logcat already stopped');
@@ -148,7 +105,7 @@ export class Logcat extends EventEmitter {
       await this.proc.stop();
       this.proc = null;
     } finally {
-      this.startupResolver?.();
+      pendingResolver?.();
     }
   }
 
@@ -196,6 +153,90 @@ export class Logcat extends EventEmitter {
     }
   }
 
+  private createStartupState() {
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    let onResolve: (() => void) | undefined;
+    let onReject: ((err: unknown) => void) | undefined;
+    const cleanup = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (this.startupResolver === resolve) {
+        this.startupResolver = null;
+      }
+    };
+    const resolve = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      onResolve?.();
+    };
+    const reject = (err: unknown) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      onReject?.(err);
+    };
+    return {
+      bind(res: () => void, rej: (err: unknown) => void) {
+        onResolve = res;
+        onReject = rej;
+        if (settled) {
+          res();
+        }
+      },
+      armTimeout(ms: number) {
+        timer = setTimeout(resolve, ms);
+      },
+      isSettled: () => settled,
+      resolve,
+      reject,
+    };
+  }
+
+  private async spawnLogcatProcess(
+    opts: StartCaptureOptions,
+    state: ReturnType<Logcat['createStartupState']>,
+  ): Promise<void> {
+    const {format = DEFAULT_FORMAT, filterSpecs = []} = opts;
+    const cmd = [
+      ...this.adb.defaultArgs,
+      'logcat',
+      '-v',
+      requireFormat(format),
+      ...formatFilterSpecs(filterSpecs),
+    ];
+    log.debug(`Starting logs capture with command: ${util.quote([this.adb.path, ...cmd])}`);
+    this.proc = new SubProcess(this.adb.path, cmd);
+    this.proc.on('exit', (code, signal) => {
+      log.error(`Logcat terminated with code ${code}, signal ${signal}`);
+      this.proc = null;
+      if (!state.isSettled()) {
+        log.warn('Logcat not started. Continuing');
+        state.resolve();
+      }
+    });
+    this.proc.on('line-stderr', (line) => {
+      if (!state.isSettled() && EXECVP_ERR_PATTERN.test(line)) {
+        log.error('Logcat process failed to start');
+        return state.reject(new Error(`Logcat process failed to start. stderr: ${line}`));
+      }
+      this.outputHandler(line, 'STDERR: ');
+      state.resolve();
+    });
+    this.proc.on('line-stdout', (line) => {
+      this.outputHandler(line);
+      state.resolve();
+    });
+    await this.proc.start(0);
+  }
+
   private outputHandler(logLine: string, prefix: string = ''): void {
     const timestamp = Date.now();
     const recentIndex = this.logs.keys().next().value ?? -1;
@@ -226,10 +267,16 @@ function toLogEntry(message: string, timestamp: number): LogEntry {
   };
 }
 
-function requireSpec(spec: string): string {
-  const separatorIndex = spec.lastIndexOf(':');
-  const tag = spec.slice(0, separatorIndex);
-  const priority = spec.slice(separatorIndex + 1);
+function requireSpec(spec: string): string | null {
+  if (/[\s,]/.test(spec)) {
+    return spec;
+  }
+  const parts = spec.split(':');
+  if (parts.length > 2) {
+    log.warn(`The filter spec '${spec}' contains ':' in the tag and cannot be parsed by logcat. Skipping it`);
+    return null;
+  }
+  const [tag, priority] = parts;
   let resultTag = tag;
   if (!resultTag) {
     log.info(`The tag value in spec '${spec}' cannot be empty`);
@@ -254,9 +301,17 @@ function formatFilterSpecs(filterSpecs: string | string[]): string[] {
   if (!Array.isArray(filterSpecs)) {
     filterSpecs = [filterSpecs];
   }
-  return filterSpecs
-    .filter((spec) => spec && typeof spec === 'string' && !spec.startsWith('-'))
-    .map((spec) => (spec.includes(':') ? requireSpec(spec) : spec));
+  const result: string[] = [];
+  for (const spec of filterSpecs) {
+    if (!spec || typeof spec !== 'string' || spec.startsWith('-')) {
+      continue;
+    }
+    const formatted = spec.includes(':') ? requireSpec(spec) : spec;
+    if (formatted !== null) {
+      result.push(formatted);
+    }
+  }
+  return result;
 }
 
 export default Logcat;

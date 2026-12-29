@@ -84,21 +84,25 @@ describe('logcat commands', function () {
       );
       assert.ok(!rejectedWithLogcat);
     });
-    it('should default empty tags with valid priorities and preserve colons inside tags', async function () {
+    it('should default empty tags, drop rules with colons in tags, and keep multi-rule strings', async function () {
       const conn = new events.EventEmitter();
       (conn as any).start = () => {};
-      currentSubProcess = sandbox
-        .stub()
-        .withArgs('dummyPath', ['logcat', '-v', 'brief', '*:W', 'my:tag:E', 'my:tag:v'])
-        .onFirstCall()
-        .returns(conn);
+      let capturedBin: string | undefined;
+      let capturedArgs: string[] | undefined;
+      currentSubProcess = (bin: string, args: string[]) => {
+        capturedBin = bin;
+        capturedArgs = args;
+        return conn;
+      };
       setTimeout(function () {
         conn.emit('line-stdout', 'ready');
       }, 0);
       await logcat.startCapture({
         format: 'brief',
-        filterSpecs: [':W', 'my:tag:E', 'my:tag:invalid'],
+        filterSpecs: [':W', 'my:tag:E', 'my:tag:invalid', 'A:I B:D'],
       });
+      assert.equal(capturedBin, 'dummyPath');
+      assert.deepEqual(capturedArgs, ['logcat', '-v', 'brief', '*:W', 'A:I B:D']);
     });
     it('should clear the startup timeout when output arrives and settle when stopped early', async function () {
       const clock = sandbox.useFakeTimers();
