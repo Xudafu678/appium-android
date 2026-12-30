@@ -1,20 +1,20 @@
-import { EventEmitter } from "node:events";
+import {EventEmitter} from 'node:events';
 
-import { logger, util } from "@appium/support";
-import { LRUCache } from "lru-cache";
-import { SubProcess, exec } from "teen_process";
-import type { ExecError } from "teen_process";
+import {logger, util} from '@appium/support';
+import {LRUCache} from 'lru-cache';
+import {SubProcess, exec} from 'teen_process';
+import type {ExecError} from 'teen_process';
 
-import type { ADBExecutable, LogEntry, LogcatOpts as StartCaptureOptions } from "./tools/types.js";
+import type {ADBExecutable, LogEntry, LogcatOpts as StartCaptureOptions} from './tools/types.js';
 
-const log = logger.getLogger("Logcat");
+const log = logger.getLogger('Logcat');
 const MAX_BUFFER_SIZE = 10000;
 const LOGCAT_PROC_STARTUP_TIMEOUT = 10000;
-const SUPPORTED_FORMATS = ["brief", "process", "tag", "thread", "raw", "time", "threadtime", "long"] as const;
-const SUPPORTED_PRIORITIES = ["v", "d", "i", "w", "e", "f", "s"] as const;
-const DEFAULT_PRIORITY = "v";
-const DEFAULT_TAG = "*";
-const DEFAULT_FORMAT = "threadtime";
+const SUPPORTED_FORMATS = ['brief', 'process', 'tag', 'thread', 'raw', 'time', 'threadtime', 'long'] as const;
+const SUPPORTED_PRIORITIES = ['v', 'd', 'i', 'w', 'e', 'f', 's'] as const;
+const DEFAULT_PRIORITY = 'v';
+const DEFAULT_TAG = '*';
+const DEFAULT_FORMAT = 'threadtime';
 const TRACE_PATTERN = /W\/Trace/;
 const EXECVP_ERR_PATTERN = /execvp\(\)/;
 
@@ -90,16 +90,16 @@ export class Logcat extends EventEmitter {
    * call without waiting for the startup timeout.
    */
   async stopCapture(): Promise<void> {
-    log.debug("Stopping logcat capture");
+    log.debug('Stopping logcat capture');
     const pendingResolver = this.startupResolver;
     this.startupResolver = null;
     try {
       if (!this.proc?.isRunning) {
-        log.debug("Logcat already stopped");
+        log.debug('Logcat already stopped');
         this.proc = null;
         return;
       }
-      this.proc.removeAllListeners("exit");
+      this.proc.removeAllListeners('exit');
       await this.proc.stop();
       this.proc = null;
     } finally {
@@ -112,7 +112,7 @@ export class Logcat extends EventEmitter {
     let recentLogIndex: number | null = null;
     for (const entry of this.logs.rentries()) {
       const [index, value] = entry;
-      if (typeof index !== "number" || !Array.isArray(value)) {
+      if (typeof index !== 'number' || !Array.isArray(value)) {
         continue;
       }
       const [message, timestamp] = value;
@@ -141,9 +141,9 @@ export class Logcat extends EventEmitter {
   }
 
   async clear(): Promise<void> {
-    log.debug("Clearing logcat logs from device");
+    log.debug('Clearing logcat logs from device');
     try {
-      const args = [...this.adb.defaultArgs, "logcat", "-c"];
+      const args = [...this.adb.defaultArgs, 'logcat', '-c'];
       await exec(this.adb.path, args);
     } catch (err) {
       const execErr = err as ExecError;
@@ -191,41 +191,41 @@ export class Logcat extends EventEmitter {
 
   private async spawnLogcatProcess(
     opts: StartCaptureOptions,
-    state: ReturnType<Logcat["createStartupState"]>,
+    state: ReturnType<Logcat['createStartupState']>,
   ): Promise<void> {
-    const { format = DEFAULT_FORMAT, filterSpecs = [] } = opts;
-    const cmd = [...this.adb.defaultArgs, "logcat", "-v", requireFormat(format), ...formatFilterSpecs(filterSpecs)];
+    const {format = DEFAULT_FORMAT, filterSpecs = []} = opts;
+    const cmd = [...this.adb.defaultArgs, 'logcat', '-v', requireFormat(format), ...formatFilterSpecs(filterSpecs)];
     log.debug(`Starting logs capture with command: ${util.quote([this.adb.path, ...cmd])}`);
     this.proc = new SubProcess(this.adb.path, cmd);
-    this.proc.on("exit", (code, signal) => {
+    this.proc.on('exit', (code, signal) => {
       log.error(`Logcat terminated with code ${code}, signal ${signal}`);
       this.proc = null;
       if (!state.isSettled()) {
-        log.warn("Logcat not started. Continuing");
+        log.warn('Logcat not started. Continuing');
         state.resolve();
       }
     });
-    this.proc.on("line-stderr", (line) => {
+    this.proc.on('line-stderr', (line) => {
       if (!state.isSettled() && EXECVP_ERR_PATTERN.test(line)) {
-        log.error("Logcat process failed to start");
+        log.error('Logcat process failed to start');
         return state.reject(new Error(`Logcat process failed to start. stderr: ${line}`));
       }
-      this.outputHandler(line, "STDERR: ");
+      this.outputHandler(line, 'STDERR: ');
       state.resolve();
     });
-    this.proc.on("line-stdout", (line) => {
+    this.proc.on('line-stdout', (line) => {
       this.outputHandler(line);
       state.resolve();
     });
     await this.proc.start(0);
   }
 
-  private outputHandler(logLine: string, prefix: string = ""): void {
+  private outputHandler(logLine: string, prefix: string = ''): void {
     const timestamp = Date.now();
     const recentIndex = this.logs.keys().next().value ?? -1;
     this.logs.set(recentIndex + 1, [logLine, timestamp]);
-    if (this.listenerCount("output")) {
-      this.emit("output", toLogEntry(logLine, timestamp));
+    if (this.listenerCount('output')) {
+      this.emit('output', toLogEntry(logLine, timestamp));
     }
     if (this.debug && (this.debugTrace || !TRACE_PATTERN.test(logLine))) {
       log.debug(prefix + logLine);
@@ -235,7 +235,7 @@ export class Logcat extends EventEmitter {
 
 function requireFormat(format: string): LogFormat {
   if (!SUPPORTED_FORMATS.includes(format as LogFormat)) {
-    log.info(`The format value '${format}' is unknown. Supported values are: ${SUPPORTED_FORMATS.join(", ")}`);
+    log.info(`The format value '${format}' is unknown. Supported values are: ${SUPPORTED_FORMATS.join(', ')}`);
     log.info(`Defaulting to '${DEFAULT_FORMAT}'`);
     return DEFAULT_FORMAT;
   }
@@ -245,13 +245,13 @@ function requireFormat(format: string): LogFormat {
 function toLogEntry(message: string, timestamp: number): LogEntry {
   return {
     timestamp,
-    level: "ALL",
+    level: 'ALL',
     message,
   };
 }
 
 function requireSpec(spec: string): string | null {
-  const parts = spec.split(":");
+  const parts = spec.split(':');
   if (parts.length > 2) {
     log.warn(`The filter spec '${spec}' contains ':' in the tag and cannot be parsed by logcat. Skipping it`);
     return null;
@@ -269,7 +269,7 @@ function requireSpec(spec: string): string | null {
   }
   if (!SUPPORTED_PRIORITIES.some((p) => priority.toLowerCase() === p.toLowerCase())) {
     log.info(
-      `The priority value in spec '${spec}' is unknown. Supported values are: ${SUPPORTED_PRIORITIES.join(", ")}`,
+      `The priority value in spec '${spec}' is unknown. Supported values are: ${SUPPORTED_PRIORITIES.join(', ')}`,
     );
     log.info(`Defaulting to Verbose (${DEFAULT_PRIORITY})`);
     return `${resultTag}:${DEFAULT_PRIORITY}`;
@@ -283,14 +283,14 @@ function formatFilterSpecs(filterSpecs: string | string[]): string[] {
   }
   const result: string[] = [];
   for (const spec of filterSpecs) {
-    if (!spec || typeof spec !== "string" || spec.startsWith("-")) {
+    if (!spec || typeof spec !== 'string' || spec.startsWith('-')) {
       continue;
     }
     for (const token of spec.split(/[ \t,]+/)) {
-      if (!token || token.startsWith("-")) {
+      if (!token || token.startsWith('-')) {
         continue;
       }
-      const formatted = token.includes(":") ? requireSpec(token) : token;
+      const formatted = token.includes(':') ? requireSpec(token) : token;
       if (formatted !== null) {
         result.push(formatted);
       }
