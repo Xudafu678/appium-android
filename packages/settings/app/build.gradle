@@ -6,8 +6,8 @@ android {
     defaultConfig {
         minSdkVersion 26
         targetSdkVersion 35
-        versionCode 255
-        versionName "9.2.38"
+        versionCode 256
+        versionName "9.2.39"
         applicationId "io.appium.settings"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

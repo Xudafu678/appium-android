@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [9.2.39](https://github.com/appium/appium-android/compare/io.appium.settings@9.2.38...io.appium.settings@9.2.39) (2026-12-31)
+
+### Bug Fixes
+
+* **settings:** shut down the streaming listener if the wake-up connection fails ([#315](https://github.com/appium/appium-android/issues/315)) ([91f62c6](https://github.com/appium/appium-android/commit/91f62c63789352ec6434f28abffebe194727cfea))
+
+
 ## [9.2.38](https://github.com/appium/appium-android/compare/io.appium.settings@9.2.37...io.appium.settings@9.2.38) (2026-12-31)
 
 ### Bug Fixes
