@@ -55,6 +55,7 @@ import io.appium.uiautomator2.utils.Device;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -77,6 +78,8 @@ public class ActionsExecutorTests {
     private int rejectedAction = -1;
     private boolean rejectKeys;
     private boolean closeOnKey;
+    private long nowNs;
+    private long injectionDelayNs;
 
     @Before
     public void setUp() {
@@ -84,6 +87,9 @@ public class ActionsExecutorTests {
         when(device.getDisplaySize(anyInt())).thenReturn(new Point(1080, 2400));
         Answer<Boolean> inject = call -> {
             MotionEvent event = call.getArgument(0);
+            if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+                nowNs += injectionDelayNs;
+            }
             StringBuilder description = new StringBuilder(MotionEvent.actionToString(event.getAction()));
             for (int i = 0; i < event.getPointerCount(); i++) {
                 description.append(" ").append(event.getPointerId(i)).append("@").append((int) event.getX(i));
@@ -98,6 +104,9 @@ public class ActionsExecutorTests {
         when(device.injectInputEventAsync(any(MotionEvent.class))).thenAnswer(inject);
         when(device.injectInputEvent(any(KeyEvent.class))).thenAnswer(call -> {
             KeyEvent key = call.getArgument(0);
+            if (key.getAction() == KeyEvent.ACTION_DOWN) {
+                nowNs += injectionDelayNs;
+            }
             events.add(key.getAction() == KeyEvent.ACTION_DOWN ? "keyDown" : "keyUp");
             if (closeOnKey) {
                 touches.close();
@@ -131,10 +140,13 @@ public class ActionsExecutorTests {
                 + "\"actions\":[" + String.join(",", actions) + "]}";
     }
 
-    private boolean perform(String... fingers) {
+    private static List<W3CItemModel> parseSources(String... fingers) {
         String json = "[" + String.join(",", fingers) + "]";
-        List<W3CItemModel> models = new Gson().fromJson(json, new TypeToken<List<W3CItemModel>>() { }.getType());
-        return new SessionActions(touches).perform(models);
+        return new Gson().fromJson(json, new TypeToken<List<W3CItemModel>>() { }.getType());
+    }
+
+    private boolean perform(String... fingers) {
+        return new SessionActions(touches).perform(parseSources(fingers));
     }
 
     @Test
@@ -479,6 +491,136 @@ public class ActionsExecutorTests {
         assertTrue(touches.release());
         assertTrue(touches.release());
         assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+    }
+
+    @Test
+    public void lateTouchSamplesKeepTheEndpointAndContactProperties() {
+        MotionEvent.PointerCoords from = new MotionEvent.PointerCoords();
+        from.x = 100;
+        from.y = 50;
+        MotionEvent.PointerCoords to = new MotionEvent.PointerCoords();
+        to.x = 0;
+        to.y = 250;
+        to.pressure = 0.6f;
+        to.size = 0.4f;
+        MotionInputEventParams target = new MotionInputEventParams(0, MotionEvent.ACTION_MOVE,
+                to, 0, new MotionEvent.PointerProperties(), 3);
+        TimedTouchMove move = new TimedTouchMove(20, 100, from, target);
+        assertNull(move.sample(0, 0));
+        MotionInputEventParams mid = move.sample(20, 50);
+        assertNull(move.sample(40, 50));
+        assertEquals(50f, mid.coordinates.x, 0f);
+        assertEquals(150f, mid.coordinates.y, 0f);
+        assertEquals(0.6f, mid.coordinates.pressure, 0f);
+        assertEquals(0.4f, mid.coordinates.size, 0f);
+        assertEquals(3, mid.tick);
+        assertEquals(target, move.sample(80, 134));
+        assertNull(move.sample(100, 134));
+        assertEquals(100f, from.x, 0f);
+        assertEquals(0f, to.x, 0f);
+    }
+
+    @Test
+    public void aDelayedSampleFinishesOnlyTheShorterFinger() {
+        MotionEvent.PointerCoords start = new MotionEvent.PointerCoords();
+        MotionEvent.PointerCoords end = new MotionEvent.PointerCoords();
+        end.x = 300;
+        MotionInputEventParams target = new MotionInputEventParams(0, MotionEvent.ACTION_MOVE,
+                end, 0, new MotionEvent.PointerProperties(), 2);
+        TimedTouchMove fast = new TimedTouchMove(0, 140, start, target);
+        TimedTouchMove slow = new TimedTouchMove(0, 300, start, target);
+        assertEquals(target, fast.sample(80, 152));
+        assertEquals(152f, slow.sample(80, 152).coordinates.x, 0.001f);
+        assertNull(fast.sample(100, 187));
+        assertEquals(187f, slow.sample(100, 187).coordinates.x, 0.001f);
+        assertEquals(280f, slow.sample(160, 280).coordinates.x, 0.001f);
+        assertEquals(target, slow.sample(180, 290));
+        assertNull(slow.sample(300, 320));
+    }
+
+    @Test
+    public void endpointToleranceIsCappedForShortMoves() {
+        MotionEvent.PointerCoords end = new MotionEvent.PointerCoords();
+        end.x = 100;
+        MotionInputEventParams target = new MotionInputEventParams(0, MotionEvent.ACTION_MOVE,
+                end, 0, new MotionEvent.PointerProperties(), 1);
+        TimedTouchMove move = new TimedTouchMove(0, 100, new MotionEvent.PointerCoords(), target);
+        assertEquals(90f, move.sample(60, 90).coordinates.x, 0.001f);
+        assertEquals(target, move.sample(80, 96));
+        assertNull(move.sample(100, 110));
+    }
+
+    @Test
+    public void aHoldKeepsSamplingTheSamePositionUntilTheEnd() {
+        MotionEvent.PointerCoords point = new MotionEvent.PointerCoords();
+        MotionInputEventParams target = new MotionInputEventParams(0, MotionEvent.ACTION_MOVE,
+                point, 0, new MotionEvent.PointerProperties(), 1);
+        TimedTouchMove move = new TimedTouchMove(0, 300, point, target);
+        assertNull(move.sample(0, 0));
+        assertEquals(0f, move.sample(20, 20).coordinates.x, 0f);
+        assertEquals(0f, move.sample(140, 158).coordinates.x, 0f);
+        assertNull(move.sample(160, 158));
+        assertEquals(target, move.sample(300, 305));
+        assertNull(move.sample(320, 325));
+    }
+
+    private boolean performWithClock(String... sources) {
+        List<W3CItemModel> items = new ActionsPreprocessor().preprocess(parseSources(sources));
+        ActionTokens tokens = new ActionsTokenizer().tokenize(items);
+        return new ActionsExecutor(tokens, touches) {
+            @Override
+            long nanoTime() {
+                return nowNs;
+            }
+
+            @Override
+            void sleepTillNextEvent(long deadlineNs) {
+                nowNs = Math.max(nowNs, deadlineNs);
+            }
+        }.execute();
+    }
+
+    @Test
+    public void slowKeyDownInTheSameTickDoesNotConsumeTheMove() {
+        injectionDelayNs = 150_000_000L;
+        String keys = "{\"type\":\"key\",\"id\":\"keys\",\"actions\":[" + PAUSE + "," + PAUSE
+                + ",{\"type\":\"keyDown\",\"value\":\"\\uE007\"},{\"type\":\"keyUp\",\"value\":\"\\uE007\"}]}";
+        assertTrue(performWithClock(finger("a", move(10), DOWN, move(110, 100), UP), keys));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "keyDown", "ACTION_MOVE 0@30", "ACTION_MOVE 0@50",
+                "ACTION_MOVE 0@70", "ACTION_MOVE 0@90", "ACTION_MOVE 0@110", "keyUp", "ACTION_UP 0@110"), events);
+    }
+
+    @Test
+    public void slowSecondFingerDownDoesNotSkipTheFirstFingersPath() {
+        injectionDelayNs = 150_000_000L;
+        assertTrue(performWithClock(finger("a", move(10), DOWN, move(110, 100), UP),
+                finger("b", move(200), PAUSE, DOWN, UP)));
+        assertEquals("ACTION_MOVE 0@30 1@200", events.get(2));
+        assertEquals("ACTION_MOVE 0@110 1@200", events.get(6));
+    }
+
+    @Test
+    public void stationaryTimedMovesKeepSamplingWithTheRequestedPressureAndSize() {
+        String pressure = move(10, 100).replace("}", ",\"pressure\":0.5}");
+        String size = pressure.replace("}", ",\"size\":0.25}");
+        assertTrue(performWithClock(finger("a", move(10), DOWN, pressure, size, size, UP)));
+        assertEquals(17, events.size());
+        assertEquals("ACTION_DOWN 0@10", events.get(0));
+        assertEquals("ACTION_UP 0@10", events.get(16));
+        for (int i = 1; i <= 15; i++) {
+            assertEquals("ACTION_MOVE 0@10", events.get(i));
+            assertEquals(0.5f, pressures.get(i), 0f);
+            assertEquals(i <= 5 ? 1f : 0.25f, sizes.get(i), 0f);
+        }
+    }
+
+    @Test
+    public void consecutiveTimedMovesReachEachCornerBeforeRelease() {
+        assertTrue(perform(finger("a", move(10), DOWN, move(90, 83), move(20, 60), UP)));
+        assertEquals("ACTION_DOWN 0@10", events.get(0));
+        assertTrue(events.contains("ACTION_MOVE 0@90"));
+        assertEquals("ACTION_MOVE 0@20", events.get(events.size() - 2));
+        assertEquals("ACTION_UP 0@20", events.get(events.size() - 1));
     }
 
     @Test
