@@ -109,6 +109,7 @@ describe('logcat commands', function () {
           'Tag: E',
           'C:E,D:W',
           'A:I -c',
+          'B:W\x00-c',
         ],
       });
       assert.equal(capturedBin, 'dummyPath');

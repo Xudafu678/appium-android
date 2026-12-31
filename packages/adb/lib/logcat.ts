@@ -60,29 +60,30 @@ export class Logcat extends EventEmitter {
    * `startCapture` resolves cleanly even if `logcat` was not yet spawned).
    */
   async startCapture(opts: StartCaptureOptions = {}): Promise<void> {
-    return await new Promise<void>((resolve, reject) => {
-      const state = this.createStartupState(resolve, reject);
-      this.startupResolver = state.resolve;
+    const {promise, resolve, reject} = Promise.withResolvers<void>();
+    const state = this.createStartupState(resolve, reject);
+    this.startupResolver = state.resolve;
 
-      void (async () => {
-        try {
-          if (this.clearLogs) {
-            await this.clear();
-          }
-          if (state.isSettled()) {
-            return;
-          }
-
-          await this.spawnLogcatProcess(opts, state);
-          if (!state.isSettled()) {
-            // resolve after a timeout, even if no output was recorded
-            state.armTimeout(LOGCAT_PROC_STARTUP_TIMEOUT);
-          }
-        } catch (e) {
-          state.reject(e);
+    void (async () => {
+      try {
+        if (this.clearLogs) {
+          await this.clear();
         }
-      })();
-    });
+        if (state.isSettled()) {
+          return;
+        }
+
+        await this.spawnLogcatProcess(opts, state);
+        if (!state.isSettled()) {
+          // resolve after a timeout, even if no output was recorded
+          state.armTimeout(LOGCAT_PROC_STARTUP_TIMEOUT);
+        }
+      } catch (e) {
+        state.reject(e);
+      }
+    })();
+
+    return await promise;
   }
 
   /**
@@ -287,7 +288,7 @@ function formatFilterSpecs(filterSpecs: string | string[]): string[] {
       continue;
     }
     for (const token of spec.split(/[ \t,]+/)) {
-      if (!token || token.startsWith('-')) {
+      if (!token || token.startsWith('-') || /[\r\n\0]/.test(token)) {
         continue;
       }
       const formatted = token.includes(':') ? requireSpec(token) : token;
