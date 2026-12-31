@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.0](https://github.com/appium/appium-android/compare/appium-android-driver@17.0.28...appium-android-driver@17.1.0) (2026-12-31)
+
+### Features
+
+* **driver-lib:** support native arrays for otherApps and uninstallOtherPackages ([#294](https://github.com/appium/appium-android/issues/294)) ([28111d8](https://github.com/appium/appium-android/commit/28111d82597455b0bd925db675ab436e7c09bc5e))
+
+
 ## [17.0.28](https://github.com/appium/appium-android/compare/appium-android-driver@17.0.27...appium-android-driver@17.0.28) (2026-12-31)
 
 ### Bug Fixes
