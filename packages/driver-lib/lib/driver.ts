@@ -1,8 +1,10 @@
 import type {
+  CapsToNSCaps,
   DriverCaps,
   DriverOpts,
   ExternalDriver,
   InitialOpts,
+  NSDriverCaps,
   RouteMatcher,
   StringRecord,
   W3CDriverCaps,
@@ -14,6 +16,7 @@ import {SettingsApp} from 'io.appium.settings';
 import {LRUCache} from 'lru-cache';
 
 import {bidiEventMap} from './bidi-event-map.js';
+import {validateAppLists} from './capability-validators.js';
 // oxlint-disable import/no-duplicates -- see the bare imports below
 import {
   getThirdPartyPackages,
@@ -198,7 +201,7 @@ import {ANDROID_DRIVER_CONSTRAINTS} from './constraints.js';
 import type {AndroidDriverConstraints} from './constraints.js';
 import {executeMethodMap} from './execute-method-map.js';
 import {newMethodMap} from './method-map.js';
-import {parseArray, runCleanup} from './utils.js';
+import {runCleanup} from './utils.js';
 // Bare imports make sure `declare module` augmentations in the command modules
 // reach the emitted `driver.d.ts` import graph of downstream drivers.
 import './commands/app-management.js';
@@ -238,9 +241,27 @@ import './commands/system-bars.js';
 import './commands/time.js';
 // oxlint-enable import/no-duplicates
 
-export type AndroidDriverCaps = DriverCaps<AndroidDriverConstraints>;
-export type W3CAndroidDriverCaps = W3CDriverCaps<AndroidDriverConstraints>;
-export type AndroidDriverOpts = DriverOpts<AndroidDriverConstraints>;
+/** The capabilities that {@linkcode AndroidDriverConstraints} can only type as `unknown` */
+type AppListCaps = {
+  otherApps?: string | string[];
+  uninstallOtherPackages?: string | string[];
+};
+type NSAndroidDriverCaps = NSDriverCaps<AndroidDriverConstraints> & CapsToNSCaps<AppListCaps>;
+/** Session capabilities without vendor prefixes */
+export type AndroidDriverCaps = DriverCaps<AndroidDriverConstraints> & AppListCaps;
+/**
+ * Capabilities of a W3C session request. `firstMatch` is redeclared with a single item type, because
+ * callbacks over an intersection of arrays only see the item type of the first array.
+ */
+export type W3CAndroidDriverCaps = Omit<W3CDriverCaps<AndroidDriverConstraints>, 'alwaysMatch' | 'firstMatch'> & {
+  alwaysMatch?: NSAndroidDriverCaps;
+  firstMatch?: NSAndroidDriverCaps[];
+};
+/**
+ * Driver options. {@linkcode AndroidDriver.opts} has the type derived from the constraints of the driver,
+ * so cast it to this type to read `otherApps` or `uninstallOtherPackages`.
+ */
+export type AndroidDriverOpts = DriverOpts<AndroidDriverConstraints> & AppListCaps;
 
 const EMULATOR_PATTERN = /\bemulator\b/i;
 
@@ -342,6 +363,8 @@ class AndroidDriver<C extends AndroidDriverConstraints = AndroidDriverConstraint
     }
 
     const androidCaps = caps as AndroidDriverCaps;
+    validateAppLists(androidCaps, this.log, this.shouldValidateCaps ? this.originalCaps?.firstMatch : undefined);
+
     if (androidCaps.remoteAdbHost) {
       this.log.warn("The 'remoteAdbHost' capability is deprecated. Use 'adbHost' instead.");
     }
@@ -353,16 +376,6 @@ class AndroidDriver<C extends AndroidDriverConstraints = AndroidDriverConstraint
       }
       if (androidCaps.appPackage) {
         throw this.log.errorWithException(`The desired should not include both of an 'appPackage' and a 'browserName'`);
-      }
-    }
-
-    if (androidCaps.uninstallOtherPackages) {
-      try {
-        parseArray(androidCaps.uninstallOtherPackages);
-      } catch (e) {
-        throw this.log.errorWithException(
-          `Could not parse "uninstallOtherPackages" capability: ${(e as Error).message}`,
-        );
       }
     }
 
