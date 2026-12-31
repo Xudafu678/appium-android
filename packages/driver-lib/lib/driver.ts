@@ -410,8 +410,6 @@ class AndroidDriver<C extends AndroidDriverConstraints = AndroidDriverConstraint
     const steps = [
       ['remove session WebSocket handlers', () => removeAllSessionWebSocketHandlers.call(this)],
       ['stop media streams', () => stopAllMediaStreams.call(this)],
-      // The recording has not been delivered, and there is no way to request it after the session ends
-      ['discard the screen recording', () => discardScreenRecording.call(this)],
       ['remove logcat listeners', () => this.adb?.logcat?.removeAllListeners()],
       ['stop the logcat process', () => this.adb?.stopLogcat()],
       [
@@ -431,6 +429,9 @@ class AndroidDriver<C extends AndroidDriverConstraints = AndroidDriverConstraint
       await super.deleteSession(sessionId);
     } finally {
       this.sessionId = null;
+      // The recording has not been delivered, and there is no way to request it after the session ends.
+      // No new one can be started from now on, because that requires the same session
+      await runCleanup(this.log, 'discard the screen recording', () => discardScreenRecording.call(this));
     }
   }
 }
