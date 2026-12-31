@@ -287,8 +287,12 @@ function formatFilterSpecs(filterSpecs: string | string[]): string[] {
     if (!spec || typeof spec !== 'string' || spec.startsWith('-')) {
       continue;
     }
-    for (const token of spec.split(/[ \t,]+/)) {
-      if (!token || token.startsWith('-') || /[\r\n\0]/.test(token)) {
+    for (const token of spec.split(/[\s,]+/)) {
+      if (!token || token.startsWith('-')) {
+        continue;
+      }
+      if (token.includes('\0')) {
+        log.warn(`The filter spec '${token}' contains a NUL byte and cannot be passed to logcat. Skipping it`);
         continue;
       }
       const formatted = token.includes(':') ? requireSpec(token) : token;

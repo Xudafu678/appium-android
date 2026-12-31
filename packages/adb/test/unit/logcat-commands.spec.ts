@@ -109,6 +109,8 @@ describe('logcat commands', function () {
           'Tag: E',
           'C:E,D:W',
           'A:I -c',
+          'MyTag:E\n',
+          'Line1:W\r\nLine2:D',
           'B:W\x00-c',
         ],
       });
@@ -128,6 +130,9 @@ describe('logcat commands', function () {
         'C:E',
         'D:W',
         'A:I',
+        'MyTag:E',
+        'Line1:W',
+        'Line2:D',
       ]);
     });
     it('should clear the startup timeout when output arrives and settle when stopped early', async function () {
