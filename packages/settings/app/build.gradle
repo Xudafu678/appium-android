@@ -9,6 +9,7 @@ android {
         versionCode 255
         versionName "9.2.38"
         applicationId "io.appium.settings"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -37,6 +38,7 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     implementation 'com.google.android.gms:play-services-location:21.4.0'
     implementation 'org.apache.commons:commons-lang3:3.22.0'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
 }
 
 androidComponents {
