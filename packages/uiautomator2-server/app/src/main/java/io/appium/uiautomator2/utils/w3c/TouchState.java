@@ -32,7 +32,7 @@ import java.util.Map;
 import io.appium.uiautomator2.utils.AXWindowHelpers;
 import io.appium.uiautomator2.utils.Logger;
 
-/** Session pointer state shared across POST /actions calls. */
+/** Session input state shared across POST /actions calls. */
 public class TouchState {
     static final class Finger {
         final String source;
@@ -53,6 +53,7 @@ public class TouchState {
         }
     }
 
+    final KeyboardState keyboard = new KeyboardState();
     private final SinglePointerState mouse = new SinglePointerState(InputDevice.SOURCE_MOUSE);
     private final SinglePointerState pen = new SinglePointerState(InputDevice.SOURCE_STYLUS);
     private List<Finger> pressed = new ArrayList<>();
@@ -123,18 +124,20 @@ public class TouchState {
         cancelQuietly();
     }
 
-    /** Lift contacts in reverse order and clear positions even if Android rejects a release. */
+    /** Release held keys and contacts, even if one of the releases fails. */
     public synchronized boolean release() {
         try {
+            boolean keysReleased = keyboard.releaseAll(false);
             if (isInterrupted()) {
-                return true;
+                return keysReleased;
             }
             while (!pressed.isEmpty()) {
                 if (!lift(pressed.size() - 1, 0, null)) {
-                    return windowDisappeared();
+                    return windowDisappeared() && keysReleased;
                 }
             }
-            return (mouse.release() && pen.release()) || windowDisappeared();
+            boolean pointersReleased = (mouse.release() && pen.release()) || windowDisappeared();
+            return pointersReleased && keysReleased;
         } finally {
             cancelQuietly();
         }
@@ -326,8 +329,9 @@ public class TouchState {
         return moved == null || move(moved, metaState);
     }
 
-    /** Cancel held pointers and forget their positions. Serialized with perform and release. */
+    /** Cancel remaining inputs and forget pointer positions. Serialized with perform and release. */
     private synchronized void cancelQuietly() {
+        keyboard.releaseAll(true);
         positions.clear();
         cancelGesture();
     }

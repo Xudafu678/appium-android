@@ -84,6 +84,7 @@ public class ActionsExecutorTests {
     private boolean rejectKeys;
     private boolean closeOnKey;
     private long nowNs;
+    private long earlyWakeNs;
     private long injectionDelayNs;
     private long liftDelayNs;
     private long pointerLiftDelayNs;
@@ -184,6 +185,121 @@ public class ActionsExecutorTests {
     }
 
     @Test
+    public void repeatedKeysKeepTheirFirstDownTimeWithTouchAndAcrossRequests() {
+        List<KeyEvent> keys = captureKeys();
+        String down = "{\"type\":\"keyDown\",\"value\":\"a\"}";
+        String up = down.replace("Down", "Up");
+        String tap = finger("p", move(10), DOWN, UP);
+        assertTrue(perform(keySource("k", down, down, up), tap));
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+        assertTrue(perform(tap, keySource("k", down, PAUSE, down)));
+        assertTrue(perform(keySource("k", down)));
+        assertTrue(touches.release());
+        assertTrue(touches.release());
+        assertEquals(7, keys.size());
+        int[] repeats = {0, 1, 0, 0, 1, 2, 0};
+        for (int i = 0; i < repeats.length; i++) {
+            KeyEvent key = keys.get(i);
+            assertEquals(i == 2 || i == 6 ? KeyEvent.ACTION_UP : KeyEvent.ACTION_DOWN, key.getAction());
+            assertEquals(repeats[i], key.getRepeatCount());
+            assertEquals(keys.get(i < 3 ? 0 : 3).getDownTime(), key.getDownTime());
+        }
+    }
+
+    @Test
+    public void failedTapDoesNotReleaseAnEarlierKey() {
+        List<KeyEvent> keys = captureKeys();
+        String down = "{\"type\":\"keyDown\",\"value\":\"a\"}";
+        assertTrue(perform(keySource("k", down)));
+        rejectedAction = MotionEvent.ACTION_DOWN;
+        assertFalse(perform(finger("p", move(10), DOWN, UP)));
+        assertTrue(perform(keySource("k", down, down.replace("Down", "Up"))));
+        assertEquals(3, keys.size());
+        assertEquals(1, keys.get(1).getRepeatCount());
+        assertEquals(keys.get(0).getDownTime(), keys.get(2).getDownTime());
+    }
+
+    @Test
+    public void keyUpFromAnotherSourceLeavesTheKeyHeldUntilReleaseActions() {
+        List<KeyEvent> keys = captureKeys();
+        assertTrue(perform(keySource("key1", "{\"type\":\"keyDown\",\"value\":\"a\"}")));
+        assertTrue(perform(keySource("key2", "{\"type\":\"keyUp\",\"value\":\"a\"}")));
+        assertEquals(1, keys.size());
+        assertEquals(KeyEvent.ACTION_DOWN, keys.get(0).getAction());
+
+        assertTrue(touches.release());
+        assertEquals(2, keys.size());
+        assertEquals(KeyEvent.ACTION_UP, keys.get(1).getAction());
+        assertEquals(keys.get(0).getKeyCode(), keys.get(1).getKeyCode());
+        assertEquals(keys.get(0).getDownTime(), keys.get(1).getDownTime());
+    }
+
+    @Test
+    public void sameKeyOnAnotherSourceIsNotARepeat() {
+        List<KeyEvent> keys = captureKeys();
+        String down = "{\"type\":\"keyDown\",\"value\":\"a\"}";
+        String up = down.replace("Down", "Up");
+        assertTrue(perform(keySource("one", down)));
+        assertTrue(perform(keySource("two", down, up)));
+        assertTrue(perform(keySource("one", down, up)));
+        assertEquals(5, keys.size());
+        assertEquals(0, keys.get(1).getRepeatCount());
+        assertEquals(1, keys.get(3).getRepeatCount());
+        assertEquals(keys.get(0).getDownTime(), keys.get(4).getDownTime());
+        assertEquals(keys.get(1).getDownTime(), keys.get(2).getDownTime());
+    }
+
+    private static String keySource(String id, String... actions) {
+        return "{\"type\":\"key\",\"id\":\"" + id + "\",\"actions\":[" + String.join(",", actions) + "]}";
+    }
+
+    private List<KeyEvent> captureKeys() {
+        List<KeyEvent> keys = new ArrayList<>();
+        CustomUiDevice device = CustomUiDevice.getInstance();
+        doAnswer(call -> {
+            keys.add(call.getArgument(0));
+            SystemClock.sleep(5);
+            return !rejectKeys;
+        }).when(device).injectInputEvent(any(KeyEvent.class));
+        return keys;
+    }
+
+    @Test
+    public void failedReleaseStillAttemptsEveryKeyInReverseOrderOnlyOnce() {
+        List<KeyEvent> keys = captureKeys();
+        String a = "{\"type\":\"keyDown\",\"value\":\"a\"}";
+        String b = "{\"type\":\"keyDown\",\"value\":\"b\"}";
+        assertTrue(perform(keySource("k", a, b, a)));
+
+        rejectKeys = true;
+        assertFalse(touches.release());
+        assertTrue(touches.release());
+        assertEquals(5, keys.size());
+        assertEquals(KeyEvent.ACTION_UP, keys.get(3).getAction());
+        assertEquals(KeyEvent.KEYCODE_B, keys.get(3).getKeyCode());
+        assertEquals(KeyEvent.ACTION_UP, keys.get(4).getAction());
+        assertEquals(KeyEvent.KEYCODE_A, keys.get(4).getKeyCode());
+        assertEquals(keys.get(0).getDownTime(), keys.get(4).getDownTime());
+    }
+
+    @Test
+    public void rejectedRepeatDoesNotAdvanceTheNextRepeatCount() {
+        List<KeyEvent> keys = captureKeys();
+        String down = "{\"type\":\"keyDown\",\"value\":\"a\"}";
+        assertTrue(perform(keySource("k", down)));
+        rejectKeys = true;
+        assertFalse(perform(keySource("k", down)));
+        rejectKeys = false;
+        assertTrue(perform(keySource("k", down)));
+        assertTrue(touches.release());
+        assertEquals(4, keys.size());
+        assertEquals(1, keys.get(1).getRepeatCount());
+        assertEquals(1, keys.get(2).getRepeatCount());
+        assertEquals(keys.get(0).getDownTime(), keys.get(2).getDownTime());
+        assertEquals(KeyEvent.ACTION_UP, keys.get(3).getAction());
+    }
+
+    @Test
     public void keyTimesFollowActualPressAfterLagAndOverlappingKeys() {
         List<KeyEvent> keys = new ArrayList<>();
         CustomUiDevice device = CustomUiDevice.getInstance();
@@ -242,6 +358,21 @@ public class ActionsExecutorTests {
                     "{\"type\":\"pointerUp\",\"button\":" + button + "}")));
         }
         assertEquals(Arrays.asList(0, 0, 0, 0, 0, 0), buttonStates);
+    }
+
+    @Test
+    public void rejectedKeyReleaseStillLiftsHeldPenOnce() {
+        List<KeyEvent> keys = captureKeys();
+        String down = "{\"type\":\"keyDown\",\"value\":\"a\"}";
+        assertTrue(perform(pen(move(10), DOWN)));
+        assertTrue(perform(keySource("k", down, down)));
+        rejectKeys = true;
+        assertFalse(touches.release());
+        assertTrue(touches.release());
+        assertEquals(Arrays.asList("ACTION_DOWN 0@10", "ACTION_UP 0@10"), events);
+        assertEquals(3, keys.size());
+        assertEquals(KeyEvent.ACTION_UP, keys.get(2).getAction());
+        assertEquals(keys.get(0).getDownTime(), keys.get(2).getDownTime());
     }
 
     @Test
@@ -437,17 +568,17 @@ public class ActionsExecutorTests {
         doAnswer(call -> {
             MotionEvent event = call.getArgument(0);
             if (event.getActionMasked() == MotionEvent.ACTION_MOVE && event.getX() == 50) {
-                Thread.sleep(40);
-                times.add(System.nanoTime());
+                nowNs += 40_000_000L;
+                times.add(nowNs);
             } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                times.add(System.nanoTime());
+                times.add(nowNs);
             }
             return true;
         }).when(device).injectInputEvent(any(MotionEvent.class));
 
-        assertTrue(perform(finger("a", move(10), DOWN, move(50, 60), PAUSE, UP)));
+        assertTrue(performWithClock(finger("a", move(10), DOWN, move(50, 60), PAUSE, UP)));
         assertEquals(2, times.size());
-        assertTrue(times.get(1) - times.get(0) >= 20_000_000L);
+        assertEquals(20_000_000L, times.get(1) - times.get(0));
     }
 
     private static String taps(String id, int x, int count, int gap) {
@@ -687,15 +818,39 @@ public class ActionsExecutorTests {
         CustomUiDevice device = CustomUiDevice.getInstance();
         doAnswer(call -> {
             if (times.size() == 1) {
-                Thread.sleep(40);
+                nowNs += 40_000_000L;
+                // The first wait after UP returns 1 ms before the requested deadline.
+                earlyWakeNs = 1_000_000L;
             }
-            times.add(System.nanoTime());
+            times.add(nowNs);
             return true;
         }).when(device).injectInputEvent(any(MotionEvent.class));
 
-        assertTrue(perform(finger("a", move(10), DOWN, UP, PAUSE, DOWN, UP)));
+        assertTrue(performWithClock(finger("a", move(10), DOWN, UP, PAUSE, DOWN, UP)));
         assertEquals(4, times.size());
-        assertTrue(times.get(2) - times.get(1) >= 20_000_000L);
+        assertEquals(20_000_000L, times.get(2) - times.get(1));
+    }
+
+    @Test
+    public void interruptedPauseDoesNotSendAnotherPress() {
+        List<Integer> actions = new ArrayList<>();
+        CustomUiDevice device = CustomUiDevice.getInstance();
+        doAnswer(call -> {
+            MotionEvent event = call.getArgument(0);
+            actions.add(event.getActionMasked());
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                Thread.currentThread().interrupt();
+            }
+            return true;
+        }).when(device).injectInputEvent(any(MotionEvent.class));
+
+        try {
+            assertFalse(performWithClock(finger("a", move(10), DOWN, UP, PAUSE, DOWN, UP)));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(Arrays.asList(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), actions);
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test
@@ -1000,6 +1155,8 @@ public class ActionsExecutorTests {
 
             @Override
             void sleepTillNextEvent(long deadlineNs) {
+                deadlineNs -= earlyWakeNs;
+                earlyWakeNs = 0;
                 nowNs = Math.max(nowNs, deadlineNs);
                 if (onWait != null) {
                     onWait.run();
@@ -1157,6 +1314,16 @@ public class ActionsExecutorTests {
         assertFalse(original.isClosed());
         driver.initializeSession(Collections.emptyMap());
         assertTrue(original.isClosed());
+    }
+
+    @Test
+    public void closeDuringKeyUpDoesNotRemoveAnAlreadyClearedKey() {
+        String down = "{\"type\":\"keyDown\",\"value\":\"\\uE007\"}";
+        assertTrue(perform(keySource("k", down)));
+        closeOnKey = true;
+        assertFalse(perform(keySource("k", down.replace("Down", "Up"))));
+        assertTrue(touches.release());
+        assertEquals(Arrays.asList("keyDown", "keyUp", "asyncKeyUp"), events);
     }
 
     @Test
