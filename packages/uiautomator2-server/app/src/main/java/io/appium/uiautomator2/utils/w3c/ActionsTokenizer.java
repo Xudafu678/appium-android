@@ -70,10 +70,6 @@ public class ActionsTokenizer {
     private long[] tickStarts;
     private long[] tickDurations;
 
-    public ActionsTokenizer() {
-        this(new TouchState());
-    }
-
     ActionsTokenizer(TouchState touches) {
         this.touches = touches;
     }
@@ -82,7 +78,10 @@ public class ActionsTokenizer {
         return Math.max(timeDelta, tickStarts[tickIdx]);
     }
 
-    private static long alignDuration(long ms) {
+    private long alignDuration(long ms) {
+        if (tokenizedActions.usesExactOffsets()) {
+            return ms;
+        }
         if (ms <= 0) {
             return 0;
         }
@@ -172,7 +171,7 @@ public class ActionsTokenizer {
         return upDownBalance > 1 ? result : null;
     }
 
-    private static int actionToToolType(final W3CItemModel item) {
+    static int actionToToolType(final W3CItemModel item) {
         if (item.parameters != null && item.parameters.pointerType != null) {
             switch (item.parameters.pointerType) {
                 case POINTER_TYPE_MOUSE:
@@ -425,7 +424,7 @@ public class ActionsTokenizer {
                 || ACTION_ITEM_TYPE_PAUSE.equals(item.actions.get(tick).type));
     }
 
-    private static long[] calculateTickStarts(final long[] tickDurations) {
+    private long[] calculateTickStarts(final long[] tickDurations) {
         final long[] result = new long[tickDurations.length + 1];
         for (int i = 0; i < tickDurations.length; i++) {
             result[i + 1] = result[i] + alignDuration(tickDurations[i]);
@@ -512,7 +511,7 @@ public class ActionsTokenizer {
         }
     }
 
-    private static boolean isViewportOrigin(W3CGestureModel gesture) {
+    static boolean isViewportOrigin(W3CGestureModel gesture) {
         return gesture.origin == null || ACTION_ITEM_ORIGIN_VIEWPORT.equals(gesture.origin);
     }
 
@@ -812,8 +811,8 @@ public class ActionsTokenizer {
     /**
      * Parses actions JSON and transforms it into timeflow mapping,
      * where keys are timestamps in milliseconds and values are lists
-     * of corresponding action properties. All events on this timeflow are
-     * aligned to the event injection interval.
+     * of corresponding action properties. Repeated viewport taps keep exact offsets.
+     * Other actions are aligned to the event injection interval.
      *
      * @param preprocessedItems a valid W3C actions chain
      * @return tokenized chain of events
@@ -822,6 +821,9 @@ public class ActionsTokenizer {
      */
     public ActionTokens tokenize(List<W3CItemModel> preprocessedItems) {
         tokenizedActions = new ActionTokens();
+        if (RepeatedTaps.matches(preprocessedItems, touches)) {
+            tokenizedActions.useExactOffsets();
+        }
         final List<W3CItemModel> wheelActions = filterActionsByType(preprocessedItems, ACTION_TYPE_WHEEL);
         final List<W3CItemModel> pointerActions = filterActionsByType(preprocessedItems, ACTION_TYPE_POINTER);
         tickDurations = calculateTickDurations(preprocessedItems);

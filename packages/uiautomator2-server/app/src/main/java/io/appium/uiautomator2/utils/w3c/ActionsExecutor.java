@@ -78,10 +78,6 @@ public class ActionsExecutor {
     private MotionEvent heldButton;
     private boolean dispatchedPointer;
 
-    public ActionsExecutor(ActionTokens actionTokens) {
-        this(actionTokens, new TouchState());
-    }
-
     ActionsExecutor(ActionTokens actionTokens, TouchState touches) {
         this.touches = touches;
         this.actionTokens = actionTokens;
@@ -561,7 +557,13 @@ public class ActionsExecutor {
         }
         boolean success = false;
         try {
-            success = dispatch();
+            if (actionTokens.usesExactOffsets()) {
+                dispatchedPointer = true;
+                success = new RepeatedTaps(touches, this::nanoTime, this::sleepTillNextEvent)
+                        .dispatch(actionTokens);
+            } else {
+                success = dispatch();
+            }
             // A dialog can hide the original window while it still owns the gesture.
             // Only treat a missing window as a completed release after injection fails.
             if (!success && actionTokens.endsPreviousGesture() && touches.windowDisappeared()) {
