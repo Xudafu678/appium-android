@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [11.10.17](https://github.com/appium/appium-android/compare/appium-uiautomator2-server@11.10.16...appium-uiautomator2-server@11.10.17) (2027-01-02)
+
+### Bug Fixes
+
+* **uiautomator2-server:** preserve W3C modifiers and release inputs in reverse press order ([#326](https://github.com/appium/appium-android/issues/326)) ([c221430](https://github.com/appium/appium-android/commit/c22143024a83fc015370fd1bd6d76e0c4c77313b))
+
+
 ## [11.10.16](https://github.com/appium/appium-android/compare/appium-uiautomator2-server@11.10.15...appium-uiautomator2-server@11.10.16) (2027-01-01)
 
 ### Bug Fixes
