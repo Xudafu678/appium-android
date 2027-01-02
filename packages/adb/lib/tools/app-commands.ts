@@ -947,35 +947,52 @@ export function parseLaunchableActivityNames(dumpsys: string): string[] {
 
   const result: string[] = [];
   for (const item of blocks) {
-    let hasCategory = false;
-    let isLauncherCategory = false;
+    const entries: {activity: string; hasCategory: boolean; isLauncherCategory: boolean}[] = [];
+    let entryIndent: number | null = null;
     for (const line of item) {
-      const match = categoryNameRe.exec(line);
-      if (!match) {
+      const trimmed = line.trim();
+      if (!trimmed) {
         continue;
       }
+      const indent = line.length - line.trimStart().length;
+      if (entryIndent === null) {
+        entryIndent = indent;
+      }
+      if (indent === entryIndent) {
+        const fqActivityName = trimmed.split(/\s+/)[1];
+        if (matchComponentName(fqActivityName)) {
+          entries.push({
+            activity: fqActivityName,
+            hasCategory: false,
+            isLauncherCategory: false,
+          });
+        }
+        continue;
+      }
+      const currentEntry = entries[entries.length - 1];
+      if (!currentEntry) {
+        continue;
+      }
+      const match = categoryNameRe.exec(line);
+      if (match) {
+        currentEntry.hasCategory = true;
+        if (match[1] === LAUNCHER_CATEGORY) {
+          currentEntry.isLauncherCategory = true;
+        }
+      }
+    }
 
-      hasCategory = true;
-      isLauncherCategory = match[1] === LAUNCHER_CATEGORY;
-      break;
+    const launcherEntry = entries.find((e) => e.isLauncherCategory);
+    if (launcherEntry) {
+      return [launcherEntry.activity];
     }
     // On older Android versions the category name
     // might not be listed, so we just try to fetch
     // all matches instead
-    if (hasCategory && !isLauncherCategory) {
-      continue;
-    }
-
-    for (const activityNameStr of item.map((x) => x.trim()).filter(Boolean)) {
-      const fqActivityName = activityNameStr.split(/\s+/)[1];
-      if (!matchComponentName(fqActivityName)) {
-        continue;
+    for (const entry of entries) {
+      if (!entry.hasCategory) {
+        result.push(entry.activity);
       }
-
-      if (isLauncherCategory) {
-        return [fqActivityName];
-      }
-      result.push(fqActivityName);
     }
   }
   return result;
