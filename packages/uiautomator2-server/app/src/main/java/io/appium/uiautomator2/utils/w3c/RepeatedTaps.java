@@ -215,7 +215,7 @@ final class RepeatedTaps {
                 return false;
             }
             long start = now.getAsLong();
-            if (!touches.dispatch(events, tokens.getPointerSources(), 0, true)) {
+            if (!touches.dispatch(events, tokens.getPointerSources(), touches.keyboard.metaState(), true)) {
                 return false;
             }
             // Two consecutive presses mark the stationary group and the

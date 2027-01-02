@@ -36,6 +36,7 @@ final class KeyboardState {
         final int value;
         final int code;
         final long downTime;
+        final int modifier;
         private int successfulDowns;
 
         HeldKey(KeyInputEventParams input, int code, long downTime) {
@@ -43,6 +44,14 @@ final class KeyboardState {
             this.value = input.keyCode;
             this.code = code;
             this.downTime = downTime;
+            // A Shift synthesized by KeyCharacterMap for "A" is not an explicit modifier.
+            modifier = input.specialKey == null ? 0 : input.specialKey.modifierMask();
+        }
+
+        boolean isSystemMeta() {
+            // Injecting a standalone Meta UP can open the system taskbar over the app.
+            // Preserve the modifier on other events without invoking that shortcut.
+            return (modifier & KeyEvent.META_META_ON) != 0;
         }
 
         boolean matches(KeyInputEventParams input, int keyCode) {
@@ -70,6 +79,19 @@ final class KeyboardState {
     private final List<HeldKey> held = new ArrayList<>();
     // Keys held before this command must survive a failure in an unrelated input source.
     private int committedCount;
+    private final InputCancelList cancelList;
+
+    KeyboardState(InputCancelList cancelList) {
+        this.cancelList = cancelList;
+    }
+
+    int metaState() {
+        return metaState(null, null);
+    }
+
+    int metaStateFor(String source) {
+        return metaState(source, null);
+    }
 
     boolean send(KeyInputEventParams input, int code, int metaState) {
         long now = SystemClock.uptimeMillis();
@@ -78,18 +100,26 @@ final class KeyboardState {
             return true;
         }
 
-        KeyEvent event = key.event(input.keyAction, now, metaState, 0);
-        boolean sent = CustomUiDevice.getInstance().injectInputEvent(event);
-        MotionEventInjector.logEvent(event, now, sent);
+        boolean up = input.keyAction == KeyEvent.ACTION_UP;
+        if (!key.isSystemMeta() && !sharesModifier(key)) {
+            int modifiers = metaState(key.source, up ? key : null);
+            KeyEvent event = key.event(input.keyAction, now, metaState | modifiers, 0);
+            boolean sent = CustomUiDevice.getInstance().injectInputEvent(event);
+            MotionEventInjector.logEvent(event, now, sent);
+            if (!sent) {
+                return false;
+            }
+        }
         // Session teardown can clear the keys during injection.
         int index = held.indexOf(key);
-        if (!sent || index < 0) {
+        if (index < 0) {
             return false;
         }
-        if (input.keyAction == KeyEvent.ACTION_UP) {
+        if (up) {
             forget(index);
         } else {
             key.recordDown();
+            cancelList.add(key, () -> release(key, false));
         }
         return true;
     }
@@ -98,13 +128,30 @@ final class KeyboardState {
         committedCount = held.size();
     }
 
-    void cancelNewKeys() {
-        releaseFrom(committedCount, true);
+    void cancelAll() {
+        committedCount = 0;
+        cancelNewKeys();
     }
 
-    boolean releaseAll(boolean cancel) {
-        committedCount = 0;
-        return releaseFrom(0, cancel);
+    void cancelNewKeys() {
+        while (held.size() > committedCount) {
+            try {
+                release(held.get(held.size() - 1), true);
+            } catch (RuntimeException e) {
+                Logger.warn("Could not cancel key: " + e.getMessage());
+            }
+        }
+    }
+
+    // Key events use their own keyboard. Pointer and wheel events use all keyboards.
+    private int metaState(String source, HeldKey released) {
+        int mask = 0;
+        for (HeldKey key : held) {
+            if (key != released && (source == null || source.equals(key.source))) {
+                mask |= key.modifier;
+            }
+        }
+        return mask;
     }
 
     @Nullable
@@ -112,6 +159,10 @@ final class KeyboardState {
         for (HeldKey key : held) {
             if (key.matches(input, code)) {
                 return key;
+            }
+            if (key.code == code && KeyEvent.isModifierKey(code)) {
+                // Whichever owner releases last must use the original physical DOWN.
+                now = key.downTime;
             }
         }
         if (input.keyAction == KeyEvent.ACTION_UP) {
@@ -123,24 +174,29 @@ final class KeyboardState {
         return key;
     }
 
+    // A KeyCharacterMap chord and multiple keyboards can hold the same physical Shift.
+    // Track each owner for Release Actions but inject only the first DOWN and last UP.
+    private boolean sharesModifier(HeldKey key) {
+        if (KeyEvent.isModifierKey(key.code)) {
+            for (HeldKey other : held) {
+                if (other != key && other.code == key.code) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private void forget(int index) {
-        held.remove(index);
+        HeldKey key = held.remove(index);
+        cancelList.remove(key);
         if (index < committedCount) {
             committedCount--;
         }
     }
 
-    private boolean releaseFrom(int start, boolean cancel) {
-        boolean success = true;
-        while (held.size() > start) {
-            HeldKey key = held.remove(held.size() - 1);
-            try {
-                success &= key.release(0, cancel);
-            } catch (RuntimeException e) {
-                success = false;
-                Logger.warn("Could not release key: " + e.getMessage());
-            }
-        }
-        return success;
+    private boolean release(HeldKey key, boolean cancel) {
+        forget(held.indexOf(key));
+        return key.isSystemMeta() || sharesModifier(key) || key.release(metaStateFor(key.source), cancel);
     }
 }

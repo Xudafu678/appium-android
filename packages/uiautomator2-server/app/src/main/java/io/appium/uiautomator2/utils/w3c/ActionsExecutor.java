@@ -35,7 +35,6 @@ import androidx.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
@@ -82,11 +81,6 @@ public class ActionsExecutor {
         this.keyCharacterMap = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
     }
 
-    private static int metaKeysToState(final Set<Integer> metaKeys) {
-        return metaKeys.stream()
-                .reduce(0, (result, metaKey) -> result | metaKey);
-    }
-
     private static boolean isTypeableCharacter(int codePoint) {
         final int type = Character.getType(codePoint);
         return Character.isValidCodePoint(codePoint) && !Character.isISOControl(codePoint)
@@ -97,13 +91,14 @@ public class ActionsExecutor {
      * Inserts a character that has no key event representation (e.g. Cyrillic, Arabic, emoji)
      * into the focused element at the current cursor position, replacing the selection if any.
      */
-    private boolean insertCharacter(int codePoint, Set<Integer> depressedMetaKeys) {
+    private boolean insertCharacter(KeyInputEventParams input) {
+        int codePoint = input.keyCode;
         if (!isTypeableCharacter(codePoint)) {
             throw new InvalidArgumentException(String.format(
                     "The code point %s is neither a known W3C special key nor a printable character " +
                     "that could be typed", codePoint));
         }
-        if (!depressedMetaKeys.isEmpty()) {
+        if (touches.keyboard.metaStateFor(input.sourceId) != 0) {
             throw new InvalidArgumentException(String.format(
                     "Cannot type the character with the code point %s while modifier keys are pressed",
                     codePoint));
@@ -301,16 +296,14 @@ public class ActionsExecutor {
         return sent;
     }
 
-    private boolean injectKeyEvent(KeyInputEventParams eventParam,
-                                   Set<Integer> depressedMetaKeys) {
+    private boolean injectKeyEvent(KeyInputEventParams eventParam) {
         final int keyCode = eventParam.keyCode;
         if (keyCode <= 0) {
             throw new InvalidArgumentException(String.format("'%s' is not a valid key code point", keyCode));
         }
         final int keyAction = eventParam.keyAction;
 
-        final W3CKeyCode w3CKeyCode = W3CKeyCode.fromCodePoint(keyCode);
-        if (w3CKeyCode == null) {
+        if (eventParam.specialKey == null) {
             if (!Character.isValidCodePoint(keyCode)) {
                 throw new InvalidArgumentException(String.format("'%s' is not a valid code point", keyCode));
             }
@@ -319,40 +312,25 @@ public class ActionsExecutor {
                 // The virtual keyboard layout knows only about Latin characters
                 // The character is typed on key down, same as regular keys, so the order of
                 // characters is preserved when a client presses all the keys before releasing them
-                return keyAction != KeyEvent.ACTION_DOWN || insertCharacter(keyCode, depressedMetaKeys);
+                return keyAction != KeyEvent.ACTION_DOWN || insertCharacter(eventParam);
             }
             boolean result = true;
             for (KeyEvent event : events) {
                 if (event.getAction() == keyAction) {
-                    result &= sendKey(eventParam, event.getKeyCode(),
-                            event.getMetaState() | metaKeysToState(depressedMetaKeys));
+                    result &= sendKey(eventParam, event.getKeyCode(), event.getMetaState());
                 }
             }
             return result;
         }
 
-        final Integer metaCode = w3CKeyCode.toAndroidMetaKeyCode();
-        if (metaCode != null) {
-            if (keyAction == KeyEvent.ACTION_DOWN) {
-                depressedMetaKeys.add(metaCode);
-            } else {
-                depressedMetaKeys.remove(metaCode);
-            }
+        return sendKey(eventParam, eventParam.specialKey.getAndroidCodePoint(), 0);
+    }
+
+    private boolean executeMotionEvents(List<MotionInputEventParams> events) {
+        if (events.isEmpty()) {
             return true;
         }
-
-        return sendKey(eventParam, w3CKeyCode.getAndroidCodePoint(), metaKeysToState(depressedMetaKeys));
-    }
-
-    private boolean executeKeyEvents(List<KeyInputEventParams> events,
-                                     Set<Integer> depressedMetaKeys) {
-        return events.stream()
-                .allMatch(event -> injectKeyEvent(event, depressedMetaKeys));
-    }
-
-    private boolean executeMotionEvents(List<MotionInputEventParams> events,
-                                        Set<Integer> depressedMetaKeys) {
-        int metaState = metaKeysToState(depressedMetaKeys);
+        int metaState = touches.keyboard.metaState();
         if (events.get(0).properties.toolType == MotionEvent.TOOL_TYPE_FINGER) {
             dispatchedPointer = true;
             return touches.dispatch(events, actionTokens.getPointerSources(), metaState);
@@ -365,7 +343,7 @@ public class ActionsExecutor {
             if (event.actionCode == MotionEvent.ACTION_DOWN) {
                 touches.beginGestureIfIdle(event.coordinates);
             }
-            if (!touches.singlePointer(event.properties.toolType).dispatch(id, event, metaState)) {
+            if (!touches.dispatchSinglePointer(id, event, metaState)) {
                 return false;
             }
         }
@@ -384,39 +362,34 @@ public class ActionsExecutor {
         return display == null ? context : context.createDisplayContext(display);
     }
 
-    private static boolean executeWheelEvents(List<WheelInputEventParams> events, long startTimestamp,
-                                              Set<Integer> depressedMetaKeys) {
+    private boolean executeWheelEvent(WheelInputEventParams event, long startTimestamp) {
         final ViewConfiguration viewConfiguration = ViewConfiguration.get(getDisplayContext());
         final float verticalFactor = viewConfiguration.getScaledVerticalScrollFactor();
         final float horizontalFactor = viewConfiguration.getScaledHorizontalScrollFactor();
         final MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
         props[0].id = 0;
         props[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
-        final int metaState = metaKeysToState(depressedMetaKeys);
-        boolean result = true;
-        for (final WheelInputEventParams event : events) {
-            final MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
-            final float[] position = resolveWheelPosition(event.target);
-            if (event.deltaX == 0 && event.deltaY == 0) {
-                // Only resolves and validates the target
-                continue;
-            }
-            coords.x = position[0];
-            coords.y = position[1];
-            coords.size = 1;
-            coords.pressure = 1;
-            // Wheel axes are measured in scroll units, which views multiply by the scroll factor.
-            // Positive AXIS_VSCROLL scrolls up, but W3C deltaY scrolls down, hence the inversion.
-            coords.setAxisValue(MotionEvent.AXIS_HSCROLL, toAxisValue(event.deltaX, horizontalFactor));
-            coords.setAxisValue(MotionEvent.AXIS_VSCROLL, -toAxisValue(event.deltaY, verticalFactor));
-            final long eventTime = SystemClock.uptimeMillis();
-            // The thread may wake up slightly before the scheduled time
-            final long downTime = Math.min(startTimestamp + event.startDelta, eventTime);
-            final MotionEvent scrollEvent = MotionEvent.obtain(downTime, eventTime, MotionEvent.ACTION_SCROLL, 1, props, new MotionEvent.PointerCoords[]{coords},
-                    metaState, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
-            result &= MotionEventInjector.inject(scrollEvent, eventTime);
+        final int metaState = touches.keyboard.metaState();
+        final MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        final float[] position = resolveWheelPosition(event.target);
+        if (event.deltaX == 0 && event.deltaY == 0) {
+            // Only resolves and validates the target
+            return true;
         }
-        return result;
+        coords.x = position[0];
+        coords.y = position[1];
+        coords.size = 1;
+        coords.pressure = 1;
+        // Wheel axes are measured in scroll units, which views multiply by the scroll factor.
+        // Positive AXIS_VSCROLL scrolls up, but W3C deltaY scrolls down, hence the inversion.
+        coords.setAxisValue(MotionEvent.AXIS_HSCROLL, toAxisValue(event.deltaX, horizontalFactor));
+        coords.setAxisValue(MotionEvent.AXIS_VSCROLL, -toAxisValue(event.deltaY, verticalFactor));
+        final long eventTime = SystemClock.uptimeMillis();
+        // The thread may wake up slightly before the scheduled time
+        final long downTime = Math.min(startTimestamp + event.startDelta, eventTime);
+        final MotionEvent scrollEvent = MotionEvent.obtain(downTime, eventTime, MotionEvent.ACTION_SCROLL, 1, props, new MotionEvent.PointerCoords[]{coords},
+                metaState, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        return MotionEventInjector.inject(scrollEvent, eventTime);
     }
 
     /**
@@ -517,7 +490,6 @@ public class ActionsExecutor {
     }
 
     private boolean dispatch() {
-        final Set<Integer> depressedMetaKeys = new HashSet<>();
         final long startTimestampMs = SystemClock.uptimeMillis();
         long nextEventTimestampNs = nanoTime();
         long moveStartNs = nextEventTimestampNs;
@@ -560,7 +532,7 @@ public class ActionsExecutor {
                 }
                 long elapsedMs = startsMove ? 0 : (nanoTime() - moveStartNs) / NANOSECONDS_IN_MILLISECOND;
                 long lookupBefore = touches.windowLookupTimeNs();
-                if (!dispatchTick(tick, startTimestampMs, depressedMetaKeys, currentDeltaMs, elapsedMs)) {
+                if (!dispatchTick(tick, startTimestampMs, currentDeltaMs, elapsedMs)) {
                     return false;
                 }
                 if (startsMove) {
@@ -588,14 +560,10 @@ public class ActionsExecutor {
     }
 
     private boolean dispatchTick(List<InputEventParams> events, long startTimestampMs,
-                                 Set<Integer> depressedMetaKeys, long slotMs, long elapsedMs) {
+                                 long slotMs, long elapsedMs) {
         final List<MotionInputEventParams> motionEvents = new ArrayList<>();
-        final List<KeyInputEventParams> keyEvents = new ArrayList<>();
-        final List<WheelInputEventParams> wheelEvents = new ArrayList<>();
-        for (final InputEventParams eventParam : events) {
-            if (eventParam instanceof KeyInputEventParams) {
-                keyEvents.add((KeyInputEventParams) eventParam);
-            } else if (eventParam instanceof TimedTouchMove) {
+        for (InputEventParams eventParam : events) {
+            if (eventParam instanceof TimedTouchMove) {
                 TimedTouchMove move = (TimedTouchMove) eventParam;
                 MotionInputEventParams sample = move.sample(slotMs - move.startDelta, elapsedMs);
                 if (sample != null) {
@@ -603,12 +571,20 @@ public class ActionsExecutor {
                 }
             } else if (eventParam instanceof MotionInputEventParams) {
                 motionEvents.add((MotionInputEventParams) eventParam);
-            } else if (eventParam instanceof WheelInputEventParams) {
-                wheelEvents.add((WheelInputEventParams) eventParam);
+            } else if (eventParam instanceof KeyInputEventParams || eventParam instanceof WheelInputEventParams) {
+                // Preparations were resolved before dispatch. Only real input splits a move batch.
+                if (!executeMotionEvents(motionEvents)) {
+                    return false;
+                }
+                motionEvents.clear();
+                boolean sent = eventParam instanceof KeyInputEventParams
+                        ? injectKeyEvent((KeyInputEventParams) eventParam)
+                        : executeWheelEvent((WheelInputEventParams) eventParam, startTimestampMs);
+                if (!sent) {
+                    return false;
+                }
             }
         }
-        return (keyEvents.isEmpty() || executeKeyEvents(keyEvents, depressedMetaKeys))
-                && (motionEvents.isEmpty() || executeMotionEvents(motionEvents, depressedMetaKeys))
-                && (wheelEvents.isEmpty() || executeWheelEvents(wheelEvents, startTimestampMs, depressedMetaKeys));
+        return executeMotionEvents(motionEvents);
     }
 }
